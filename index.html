@@ -1,0 +1,2011 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Altillo · Live Manager</title>
+  <meta name="description" content="Gestión de directo para Altillo — folklore transgénico. Set list, timeline de luces, visualizador 3D y rider técnico." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@18.3.1",
+      "react-dom": "https://esm.sh/react-dom@18.3.1",
+      "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+      "three": "https://esm.sh/three@0.128.0",
+      "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react"
+    }
+  }
+  </script>
+  <style>
+    html, body, #root { height: 100%; margin: 0; }
+    body { background: #0F141B; }
+    #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 10px; background: #0F141B; color: #93A3B8;
+      font-family: 'Barlow Condensed', system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; z-index: 9999;
+      transition: opacity .4s ease; }
+    #boot b { color: #ECF0F5; font-size: 26px; }
+    #boot .dot { color: #E62A4F; }
+    #boot.hide { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="boot"><b>ALTILLO<span class="dot">.</span></b><span>cargando el directo…</span></div>
+  <div id="root"></div>
+  <script>
+    (function () {
+      const LS = window.localStorage;
+      window.storage = {
+        async get(key) { const v = LS.getItem(key); return v == null ? null : { key, value: v }; },
+        async set(key, value) { LS.setItem(key, value); return { key, value }; },
+        async delete(key) { LS.removeItem(key); return { key, deleted: true }; },
+        async list(prefix = "") { const keys = []; for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (k && k.startsWith(prefix)) keys.push(k); } return { keys, prefix }; }
+      };
+    })();
+  </script>
+  <script type="module">
+import { createRoot } from "react-dom/client";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import * as THREE from "three";
+import {
+  Music,
+  Zap,
+  Lightbulb,
+  ScrollText,
+  Box,
+  FileText,
+  Volume2,
+  Sun,
+  Moon,
+  Plus,
+  Trash2,
+  ChevronUp,
+  ChevronDown,
+  Printer,
+  Copy,
+  RotateCcw,
+  RotateCw,
+  X,
+  Maximize2,
+  HelpCircle,
+  Save,
+  Check,
+  Play,
+  Pause,
+  Square,
+  SkipBack,
+  SkipForward,
+  Activity,
+  Monitor,
+  ZoomIn,
+  ZoomOut,
+  Upload,
+  Radio
+} from "lucide-react";
+const STORAGE_KEY = "altillo-live-manager-v1";
+const uid = () => Math.random().toString(36).slice(2, 10);
+const THEMES = {
+  dark: {
+    bg: "#0F141B",
+    panel: "#161D27",
+    panel2: "#1D2531",
+    border: "#2B3646",
+    text: "#ECF0F5",
+    sub: "#93A3B8",
+    accent: "#E62A4F",
+    accentDim: "rgba(230,42,79,0.14)",
+    greyblue: "#5C8AB8",
+    amber: "#E3A93C",
+    ok: "#4BA88A",
+    dark: true
+  },
+  light: {
+    bg: "#F3F5F7",
+    panel: "#FFFFFF",
+    panel2: "#EBEFF3",
+    border: "#D5DCE4",
+    text: "#1C2430",
+    sub: "#5A6B80",
+    accent: "#C11236",
+    accentDim: "rgba(193,18,54,0.10)",
+    greyblue: "#3F6E9E",
+    amber: "#B27C14",
+    ok: "#2E7D62",
+    dark: false
+  }
+};
+const TYPE_META = {
+  sec: { label: "Sec", desc: "Secuencia fija", color: "#E62A4F" },
+  loop: { label: "Loop", desc: "Bucle", color: "#5C8AB8" },
+  impro: { label: "Impro", desc: "Improvisaci\xF3n", color: "#E3A93C" }
+};
+const EFFECTS = ["Est\xE1tico", "Fade", "Chase", "Strobe", "Pulso", "Arco\xEDris"];
+const ELEMENT_TYPES = {
+  pantalla: { label: "Pantalla", color: "#5C7A99", w: 3, d: 0.15, h: 1.9 },
+  marco: { label: "Marco LED", color: "#E62A4F", w: 1, d: 0.12, h: 1.5 },
+  mic: { label: "Pie de micro", color: "#E3A93C", w: 0.4, d: 0.4, h: 1.7 },
+  mpc: { label: "MPC Live III", color: "#4BA3A8", w: 1.2, d: 0.6, h: 1 },
+  decorado: { label: "Decorado", color: "#8A6FB5", w: 0.9, d: 0.9, h: 1.1 },
+  monitor: { label: "Monitor cu\xF1a", color: "#7D8FA6", w: 0.55, d: 0.45, h: 0.4 },
+  pa: { label: "PA", color: "#55606E", w: 0.55, d: 0.55, h: 1.5 }
+};
+const emptyDmx = () => ({ channels: "", universe: "1", scene: "", effect: "Est\xE1tico", hex: "#C61236", trigger: "auto", note: "" });
+const emptyLights = () => ({ fixtures: "", intensity: "", temp: "", moments: "" });
+const emptyLyrics = () => ({ text: "", scenes: "", projection: "", media: null });
+const emptyTimeline = () => ({ duration: 180, beatsPerBar: 4, audioName: "", sections: [], cues: [] });
+const SECTION_COLORS = ["#5C8AB8", "#E62A4F", "#4BA3A8", "#E3A93C", "#8A6FB5", "#7D8FA6"];
+const EFFECT_LABELS = { static: "Est\xE1tico", pulse: "Pulso", chase: "Chase", strobe: "Strobe" };
+const defaultLightState = () => ({
+  marcos: { hex: "#E62A4F", intensity: 75, effect: "static" },
+  front: { hex: "#FFE2B0", intensity: 55, effect: "static", pan: 0, tilt: 38, spread: 8 },
+  back: { hex: "#5C8AB8", intensity: 45, effect: "static", pan: 0, tilt: 28, spread: 14 },
+  screen: { hex: "#22344A", intensity: 35 }
+});
+const normLightState = (st) => {
+  const base = defaultLightState();
+  const backSrc = st && (st.back || st.contra) || {};
+  return {
+    marcos: { ...base.marcos, ...st && st.marcos || {} },
+    front: { ...base.front, ...st && st.front || {} },
+    back: { ...base.back, ...backSrc },
+    screen: { ...base.screen, ...st && st.screen || {} }
+  };
+};
+const hexToRgbArr = (h) => {
+  const x = String(h || "").replace("#", "");
+  const full = x.length === 3 ? x.split("").map((c) => c + c).join("") : x;
+  const n = parseInt(full, 16);
+  if (isNaN(n) || full.length !== 6) return [230, 42, 79];
+  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+};
+const mixHex = (a, b, k) => {
+  const A = hexToRgbArr(a), B = hexToRgbArr(b);
+  const c = A.map((v, i) => Math.round(v + (B[i] - v) * k));
+  return "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+};
+const lerpN = (a, b, k) => (Number(a) || 0) + ((Number(b) || 0) - (Number(a) || 0)) * k;
+function lightingAt(tl, sec) {
+  const cues = [...tl && tl.cues || []].sort((a, b) => a.time - b.time);
+  if (!cues.length) return defaultLightState();
+  if (sec <= cues[0].time) return normLightState(cues[0].state);
+  const mixAim = (A, B, k) => ({
+    hex: mixHex(A.hex, B.hex, k),
+    intensity: lerpN(A.intensity, B.intensity, k),
+    effect: A.effect,
+    pan: lerpN(A.pan, B.pan, k),
+    tilt: lerpN(A.tilt, B.tilt, k),
+    spread: lerpN(A.spread, B.spread, k)
+  });
+  for (let i = 0; i < cues.length - 1; i++) {
+    if (sec >= cues[i].time && sec < cues[i + 1].time) {
+      const A = normLightState(cues[i].state), B = normLightState(cues[i + 1].state);
+      const k = (sec - cues[i].time) / Math.max(1e-3, cues[i + 1].time - cues[i].time);
+      return {
+        marcos: { hex: mixHex(A.marcos.hex, B.marcos.hex, k), intensity: lerpN(A.marcos.intensity, B.marcos.intensity, k), effect: A.marcos.effect },
+        front: mixAim(A.front, B.front, k),
+        back: mixAim(A.back, B.back, k),
+        screen: { hex: mixHex(A.screen.hex, B.screen.hex, k), intensity: lerpN(A.screen.intensity, B.screen.intensity, k) }
+      };
+    }
+  }
+  return normLightState(cues[cues.length - 1].state);
+}
+const fmtTime = (s) => {
+  s = Math.max(0, Number(s) || 0);
+  return Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+};
+const mkSong = (title = "Nuevo tema", seq = "", type = "sec", bpm = "") => ({
+  id: uid(),
+  title,
+  seq,
+  type,
+  bpm: String(bpm || ""),
+  notes: "",
+  dmx: emptyDmx(),
+  lights: emptyLights(),
+  lyrics: emptyLyrics(),
+  timeline: emptyTimeline()
+});
+function seedSongs() {
+  const s1 = mkSong("Pase\xEDto por el Centro de Madrid", "SEQ_PASEITO_v3", "sec", 102);
+  s1.notes = "Entra Ariana a comp\xE1s 8";
+  s1.dmx = { channels: "1-9", universe: "1", scene: "CHASE_PASEITO", effect: "Chase", hex: "#C61236", trigger: "auto", note: "Marcos 1\u20133, ritmo de corchea" };
+  s1.lights = { fixtures: "Frontales c\xE1lidos + contras carmes\xED", intensity: "70%", temp: "3200K", moments: "Intro: solo marcos LED\nEstribillo: frontales al 100%\nPuente: contras gris-azul, marcos en fade" };
+  s1.lyrics = { text: "[Verso 1]\n(pega aqu\xED la letra)\n\n[Estribillo]\n(pega aqu\xED la letra)", scenes: "Comp\xE1s 8: entra Ariana por la derecha", projection: "Loop del videoclip (plano calle) \xB7 logo Altillo al cierre" };
+  s1.timeline = {
+    duration: 195,
+    beatsPerBar: 4,
+    audioName: "",
+    sections: [
+      { id: uid(), name: "Intro", start: 0, end: 19, color: "#5C8AB8" },
+      { id: uid(), name: "Verso 1", start: 19, end: 56, color: "#4BA3A8" },
+      { id: uid(), name: "Estribillo", start: 56, end: 84, color: "#E62A4F" },
+      { id: uid(), name: "Verso 2", start: 84, end: 122, color: "#4BA3A8" },
+      { id: uid(), name: "Estribillo 2", start: 122, end: 150, color: "#E62A4F" },
+      { id: uid(), name: "Puente", start: 150, end: 172, color: "#8A6FB5" },
+      { id: uid(), name: "Final", start: 172, end: 195, color: "#E3A93C" }
+    ],
+    cues: [
+      { id: uid(), time: 0, state: { marcos: { hex: "#C61236", intensity: 60, effect: "pulse" }, front: { hex: "#FFD9A0", intensity: 18, effect: "static", pan: 0, tilt: 30, spread: 6 }, back: { hex: "#22344A", intensity: 22, effect: "static", pan: 0, tilt: 18, spread: 10 }, screen: { hex: "#101820", intensity: 20 } } },
+      { id: uid(), time: 19, state: { marcos: { hex: "#C61236", intensity: 75, effect: "static" }, front: { hex: "#FFE2B0", intensity: 70, effect: "static", pan: 0, tilt: 40, spread: 10 }, back: { hex: "#33507A", intensity: 35, effect: "static", pan: 0, tilt: 26, spread: 16 }, screen: { hex: "#22344A", intensity: 40 } } },
+      { id: uid(), time: 56, state: { marcos: { hex: "#FF2A55", intensity: 100, effect: "chase" }, front: { hex: "#FFFFFF", intensity: 95, effect: "static", pan: 0, tilt: 46, spread: -18 }, back: { hex: "#E62A4F", intensity: 85, effect: "pulse", pan: 0, tilt: 42, spread: 26 }, screen: { hex: "#E62A4F", intensity: 70 } } },
+      { id: uid(), time: 122, state: { marcos: { hex: "#FF2A55", intensity: 95, effect: "chase" }, front: { hex: "#FFFFFF", intensity: 90, effect: "static", pan: 35, tilt: 46, spread: -18 }, back: { hex: "#E62A4F", intensity: 85, effect: "pulse", pan: -35, tilt: 42, spread: 26 }, screen: { hex: "#E62A4F", intensity: 70 } } },
+      { id: uid(), time: 150, state: { marcos: { hex: "#5C8AB8", intensity: 55, effect: "pulse" }, front: { hex: "#9FB6D9", intensity: 30, effect: "static", pan: 0, tilt: 24, spread: 4 }, back: { hex: "#5C8AB8", intensity: 70, effect: "static", pan: 0, tilt: 60, spread: 30 }, screen: { hex: "#33507A", intensity: 55 } } },
+      { id: uid(), time: 172, state: { marcos: { hex: "#E3A93C", intensity: 90, effect: "strobe" }, front: { hex: "#FFE9C2", intensity: 100, effect: "static", pan: 0, tilt: 44, spread: 12 }, back: { hex: "#E62A4F", intensity: 90, effect: "strobe", pan: 0, tilt: 35, spread: 20 }, screen: { hex: "#E3A93C", intensity: 80 } } }
+    ]
+  };
+  const s2 = mkSong("Cualquier Cosa Combina", "SEQ_CCC_LOOP_A", "loop", 95);
+  s2.dmx = { channels: "10-12", universe: "1", scene: "FADE_CCC", effect: "Fade", hex: "#5C8AB8", trigger: "auto", note: "" };
+  const s3 = mkSong("Impro de La Vera", "\u2014", "impro", "");
+  s3.dmx.trigger = "manual";
+  return [s1, s2, s3];
+}
+const seedOutputs = () => [
+  { name: "M\xE1ster L", dest: "Mesa FOH \xB7 canal 1", signal: "audio" },
+  { name: "M\xE1ster R", dest: "Mesa FOH \xB7 canal 2", signal: "audio" },
+  { name: "Click / metr\xF3nomo", dest: "In-ears", signal: "click" },
+  { name: "Bus voces", dest: "Mesa FOH \xB7 canal 3", signal: "audio" },
+  { name: "Libre", dest: "\u2014", signal: "audio" },
+  { name: "Trigger LED marcos", dest: "ESP32 / interfaz MIDI-DMX", signal: "trigger" }
+];
+const seedRider = () => ({
+  contact: { name: "David Monsalve \xB7 Altillo", phone: "", email: "" },
+  midi: [
+    { id: uid(), route: "MPC Live III (DIN OUT) \u2192 Mesa de luces", channel: "16", message: "Program Change (PC = orden del set)", purpose: "Dispara la escena de luces de cada tema" },
+    { id: uid(), route: "MPC Live III \u2192 ESP32 marcos", channel: "15", message: "Note On/Off", purpose: "Triggers de chases LED en los marcos" },
+    { id: uid(), route: "MPC Live III \u2192 FOH (opcional)", channel: "\u2014", message: "MIDI Clock", purpose: "Sincron\xEDa de delays y efectos a tempo" }
+  ],
+  dmx: {
+    universe: "1",
+    range: "1\u201324",
+    signal: "DMX512",
+    patch: "Marcos LED: ch 1\u201312 (4 marcos \xD7 RGB).\nFrontales: ch 13\u201324.\nMerge HTP con la mesa anal\xF3gica v\xEDa m\xE1ster DMX."
+  }
+});
+const seedStageElements = () => [
+  { id: uid(), type: "pantalla", label: "Pantalla", x: 0, z: 0.5, rot: 0 },
+  { id: uid(), type: "marco", label: "Marco 1", x: -3.2, z: 1, rot: 12 },
+  { id: uid(), type: "marco", label: "Marco 2", x: -1.6, z: 0.8, rot: 0 },
+  { id: uid(), type: "marco", label: "Marco 3", x: 1.6, z: 0.8, rot: 0 },
+  { id: uid(), type: "marco", label: "Marco 4", x: 3.2, z: 1, rot: -12 },
+  { id: uid(), type: "mic", label: "Micro Ariana", x: 1.2, z: 3.2, rot: 0 },
+  { id: uid(), type: "mic", label: "Micro David", x: -1.2, z: 3.2, rot: 0 },
+  { id: uid(), type: "mpc", label: "MPC Live III", x: -2.9, z: 2.5, rot: 20 },
+  { id: uid(), type: "monitor", label: "Cu\xF1a 1", x: -1.2, z: 4.2, rot: 180 },
+  { id: uid(), type: "monitor", label: "Cu\xF1a 2", x: 1.2, z: 4.2, rot: 180 },
+  { id: uid(), type: "pa", label: "PA L", x: -4.5, z: 5, rot: 0 },
+  { id: uid(), type: "pa", label: "PA R", x: 4.5, z: 5, rot: 0 }
+];
+const HELP_MIDI_DMX = `Sincronizaci\xF3n MPC Live III \u2192 mesa de luces: la MPC env\xEDa MIDI Clock, MTC y mensajes Program Change/Note por su salida MIDI (DIN o USB). Si la mesa tiene entrada MIDI nativa, mapea cada Program Change a una escena concreta para que cada tema dispare su propia secuencia lum\xEDnica. Si la mesa es anal\xF3gica sin MIDI, se necesita un interfaz MIDI-a-DMX (Enttec, DMXking) o software puente (QLC+, FreeStyler) que traduzca los Program Change en escenas DMX. Numera los Program Change en el mismo orden que el Set List para que el rider sea autoexplicativo.`;
+const Inp = ({ t, className = "", style, ...p }) => /* @__PURE__ */ React.createElement(
+  "input",
+  {
+    ...p,
+    className: "rounded px-2 py-1.5 text-sm outline-none w-full " + className,
+    style: { background: t.panel2, border: `1px solid ${t.border}`, color: t.text, ...style }
+  }
+);
+const Txa = ({ t, className = "", style, ...p }) => /* @__PURE__ */ React.createElement(
+  "textarea",
+  {
+    ...p,
+    className: "rounded px-2 py-1.5 text-sm outline-none w-full resize-y " + className,
+    style: { background: t.panel2, border: `1px solid ${t.border}`, color: t.text, lineHeight: 1.5, ...style }
+  }
+);
+const Sel = ({ t, className = "", style, children, ...p }) => /* @__PURE__ */ React.createElement(
+  "select",
+  {
+    ...p,
+    className: "rounded px-2 py-1.5 text-sm outline-none w-full " + className,
+    style: { background: t.panel2, border: `1px solid ${t.border}`, color: t.text, ...style }
+  },
+  children
+);
+const F = ({ t, label, children, className = "" }) => /* @__PURE__ */ React.createElement("label", { className: "flex flex-col gap-1 " + className }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-[11px]", style: { color: t.sub } }, label), children);
+const Btn = ({ t, primary, className = "", style, children, ...p }) => /* @__PURE__ */ React.createElement(
+  "button",
+  {
+    ...p,
+    className: "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium transition-opacity hover:opacity-85 " + className,
+    style: primary ? { background: t.accent, color: "#fff", border: `1px solid ${t.accent}`, ...style } : { background: "transparent", color: t.text, border: `1px solid ${t.border}`, ...style }
+  },
+  children
+);
+const IconBtn = ({ t, title, className = "", children, ...p }) => /* @__PURE__ */ React.createElement(
+  "button",
+  {
+    ...p,
+    title,
+    className: "rounded p-1 transition-opacity hover:opacity-70 " + className,
+    style: { color: t.sub, border: `1px solid ${t.border}`, background: "transparent" }
+  },
+  children
+);
+function ConfirmBtn({ t, onConfirm, label = "Restablecer secci\xF3n" }) {
+  const [arm, setArm] = useState(false);
+  useEffect(() => {
+    if (!arm) return;
+    const id = setTimeout(() => setArm(false), 3e3);
+    return () => clearTimeout(id);
+  }, [arm]);
+  return /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: () => {
+        if (arm) {
+          onConfirm();
+          setArm(false);
+        } else setArm(true);
+      },
+      className: "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors",
+      style: arm ? { background: t.accent, color: "#fff", border: `1px solid ${t.accent}` } : { background: "transparent", color: t.sub, border: `1px solid ${t.border}` }
+    },
+    /* @__PURE__ */ React.createElement(RotateCcw, { size: 12 }),
+    " ",
+    arm ? "\xBFSeguro? Toca otra vez" : label
+  );
+}
+const SectionHead = ({ t, title, desc, right }) => /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-end justify-between gap-3 mb-4" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", { className: "alt-display text-2xl md:text-3xl font-bold", style: { color: t.text } }, /* @__PURE__ */ React.createElement("span", { style: { color: t.accent } }, "/"), " ", title), desc && /* @__PURE__ */ React.createElement("p", { className: "text-sm mt-0.5", style: { color: t.sub } }, desc)), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2" }, right));
+const TypeBadge = ({ type }) => {
+  const m = TYPE_META[type] || TYPE_META.sec;
+  return /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      className: "alt-display inline-block rounded px-2 py-0.5 text-[11px] font-bold",
+      style: { background: m.color, color: "#fff" }
+    },
+    m.label
+  );
+};
+function SetListModule({ t, songs, setSongs, upSong }) {
+  const [open, setOpen] = useState({});
+  const toggle = (id) => setOpen((o) => ({ ...o, [id]: !o[id] }));
+  const move = (i, dir) => setSongs((ss) => {
+    const a = [...ss];
+    const j = i + dir;
+    if (j < 0 || j >= a.length) return ss;
+    [a[i], a[j]] = [a[j], a[i]];
+    return a;
+  });
+  const durOf = (s) => Math.max(5, Number(s.timeline && s.timeline.duration) || 180);
+  const total = songs.reduce((a, s) => a + durOf(s), 0);
+  const bpms = songs.map((s) => parseInt(s.bpm, 10) || 0);
+  const maxBpm = Math.max(120, ...bpms);
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    SectionHead,
+    {
+      t,
+      title: "Set List",
+      desc: "Vista global del concierto de un vistazo. Toca un tema para desplegar y editar toda su informaci\xF3n.",
+      right: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { t, primary: true, onClick: () => setSongs((ss) => [...ss, mkSong()]) }, /* @__PURE__ */ React.createElement(Plus, { size: 15 }), " A\xF1adir tema"), /* @__PURE__ */ React.createElement(ConfirmBtn, { t, onConfirm: () => setSongs(seedSongs()), label: "Restablecer temas" }))
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-baseline gap-x-6 gap-y-1 mb-4" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-4xl font-bold", style: { color: t.text } }, fmtTime(total)), /* @__PURE__ */ React.createElement("span", { className: "text-sm", style: { color: t.sub } }, songs.length, " temas \xB7 duraci\xF3n total del show")), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg overflow-hidden", style: { border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("div", { className: "hidden sm:grid grid-cols-12 gap-2 px-3 py-2 alt-display text-[10px]", style: { background: t.panel2, color: t.sub } }, /* @__PURE__ */ React.createElement("span", { className: "col-span-1" }, "#"), /* @__PURE__ */ React.createElement("span", { className: "col-span-6" }, "Tema"), /* @__PURE__ */ React.createElement("span", { className: "col-span-2" }, "Tipo"), /* @__PURE__ */ React.createElement("span", { className: "col-span-1 text-right" }, "BPM"), /* @__PURE__ */ React.createElement("span", { className: "col-span-1 text-right" }, "Dur."), /* @__PURE__ */ React.createElement("span", { className: "col-span-1" })), songs.map((s, i) => /* @__PURE__ */ React.createElement("div", { key: s.id, style: { borderTop: i ? `1px solid ${t.border}` : "none", background: t.panel } }, /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "grid grid-cols-12 gap-2 items-center px-3 py-2.5 cursor-pointer",
+      style: { borderLeft: `3px solid ${TYPE_META[s.type].color}` },
+      onClick: () => toggle(s.id)
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "col-span-1 alt-display text-xl font-bold", style: { color: t.accent } }, i + 1),
+    /* @__PURE__ */ React.createElement("span", { className: "col-span-5 sm:col-span-6 font-semibold text-base truncate", style: { color: t.text } }, s.title),
+    /* @__PURE__ */ React.createElement("span", { className: "col-span-2 hidden sm:block" }, /* @__PURE__ */ React.createElement(TypeBadge, { type: s.type })),
+    /* @__PURE__ */ React.createElement("span", { className: "col-span-2 sm:col-span-1 text-right text-sm", style: { color: t.sub } }, s.bpm || "\u2014"),
+    /* @__PURE__ */ React.createElement("span", { className: "col-span-2 sm:col-span-1 text-right text-sm", style: { color: t.sub } }, fmtTime(durOf(s))),
+    /* @__PURE__ */ React.createElement("span", { className: "col-span-2 sm:col-span-1 flex justify-end" }, /* @__PURE__ */ React.createElement(ChevronDown, { size: 16, style: { color: t.sub, transform: open[s.id] ? "rotate(180deg)" : "none", transition: "transform .15s" } }))
+  ), open[s.id] && /* @__PURE__ */ React.createElement("div", { className: "px-4 pb-4 pt-1", onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" }, /* @__PURE__ */ React.createElement(F, { t, label: "T\xEDtulo", className: "lg:col-span-2" }, /* @__PURE__ */ React.createElement(Inp, { t, value: s.title, onChange: (e) => upSong(s.id, null, { title: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Secuencia (nombre)" }, /* @__PURE__ */ React.createElement(Inp, { t, value: s.seq, onChange: (e) => upSong(s.id, null, { seq: e.target.value }), placeholder: "SEQ_\u2026" })), /* @__PURE__ */ React.createElement(F, { t, label: "BPM" }, /* @__PURE__ */ React.createElement(Inp, { t, value: s.bpm, inputMode: "numeric", onChange: (e) => upSong(s.id, null, { bpm: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Duraci\xF3n (s)" }, /* @__PURE__ */ React.createElement(Inp, { t, value: s.timeline && s.timeline.duration ? s.timeline.duration : 180, inputMode: "numeric", onChange: (e) => upSong(s.id, "timeline", { duration: Math.max(5, parseInt(e.target.value, 10) || 0) }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Notas r\xE1pidas", className: "lg:col-span-3" }, /* @__PURE__ */ React.createElement(Inp, { t, value: s.notes, onChange: (e) => upSong(s.id, null, { notes: e.target.value }), placeholder: "ej. entra Ariana a comp\xE1s 8" }))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-2 mt-3" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-[10px]", style: { color: t.sub } }, "Tipo:"), Object.keys(TYPE_META).map((k) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: k,
+      onClick: () => upSong(s.id, null, { type: k }),
+      className: "alt-display rounded px-2 py-1 text-[11px] font-bold",
+      style: s.type === k ? { background: TYPE_META[k].color, color: "#fff", border: "1px solid transparent" } : { background: "transparent", color: t.sub, border: `1px solid ${t.border}` }
+    },
+    TYPE_META[k].label
+  )), /* @__PURE__ */ React.createElement("span", { className: "ml-auto flex items-center gap-1" }, /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Subir", onClick: () => move(i, -1) }, /* @__PURE__ */ React.createElement(ChevronUp, { size: 15 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Bajar", onClick: () => move(i, 1) }, /* @__PURE__ */ React.createElement(ChevronDown, { size: 15 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Eliminar", onClick: () => setSongs((ss) => ss.filter((x) => x.id !== s.id)) }, /* @__PURE__ */ React.createElement(Trash2, { size: 15 })))))))), /* @__PURE__ */ React.createElement("div", { className: "mt-6 rounded-lg p-4", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs mb-3", style: { color: t.sub } }, "Curva de BPM del set \u2014 detecta saltos bruscos de tempo"), /* @__PURE__ */ React.createElement("div", { className: "flex items-end gap-1.5 h-32 overflow-x-auto pb-1" }, songs.map((s, i) => {
+    const v = parseInt(s.bpm, 10) || 0;
+    return /* @__PURE__ */ React.createElement("div", { key: s.id, className: "flex flex-col items-center gap-1 min-w-[44px]" }, /* @__PURE__ */ React.createElement("span", { className: "text-[10px]", style: { color: t.sub } }, v || "\u2014"), /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        className: "w-7 rounded-t",
+        style: { height: v ? Math.max(6, v / maxBpm * 96) : 6, background: v ? TYPE_META[s.type].color : "transparent", border: v ? "none" : `1px dashed ${t.border}` }
+      }
+    ), /* @__PURE__ */ React.createElement("span", { className: "text-[10px] truncate max-w-[44px]", style: { color: t.sub }, title: s.title }, i + 1));
+  }))));
+}
+function LyricsModule({ t, songs, upSong }) {
+  const [procMedia, setProcMedia] = useState(false);
+  const [mediaErr, setMediaErr] = useState("");
+  const [selId, setSelId] = useState(songs[0]?.id || null);
+  const [sub, setSub] = useState("letra");
+  const [stageMode, setStageMode] = useState(false);
+  const song = songs.find((s) => s.id === selId) || songs[0];
+  useEffect(() => {
+    if (!songs.find((s) => s.id === selId) && songs[0]) setSelId(songs[0].id);
+  }, [songs, selId]);
+  if (!song) return /* @__PURE__ */ React.createElement(SectionHead, { t, title: "Letras y proyecci\xF3n", desc: "A\xF1ade temas en el Set List para empezar." });
+  const avgOf = (canvas) => {
+    const c2 = document.createElement("canvas");
+    c2.width = 8;
+    c2.height = 5;
+    const g2 = c2.getContext("2d");
+    g2.drawImage(canvas, 0, 0, 8, 5);
+    const d = g2.getImageData(0, 0, 8, 5).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i];
+      g += d[i + 1];
+      b += d[i + 2];
+    }
+    const n = d.length / 4;
+    return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+  };
+  const coverDraw = (sourceEl, sw, sh, W, H) => {
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const g = c.getContext("2d");
+    const s = Math.max(W / sw, H / sh);
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, W, H);
+    g.drawImage(sourceEl, (W - sw * s) / 2, (H - sh * s) / 2, sw * s, sh * s);
+    return c;
+  };
+  const onMediaFile = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file || !song) return;
+    setProcMedia(true);
+    setMediaErr("");
+    try {
+      if (file.type.startsWith("image/")) {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = () => rej(new Error("img"));
+          img.src = url;
+        });
+        const c = coverDraw(img, img.naturalWidth, img.naturalHeight, 512, 288);
+        URL.revokeObjectURL(url);
+        upSong(song.id, "lyrics", { media: { kind: "image", name: file.name, frameDur: 0, frames: [{ src: c.toDataURL("image/jpeg", 0.62), avg: avgOf(c) }] } });
+      } else if (file.type.startsWith("video/")) {
+        const v = document.createElement("video");
+        v.muted = true;
+        v.playsInline = true;
+        v.preload = "auto";
+        const url = URL.createObjectURL(file);
+        v.src = url;
+        await new Promise((res, rej) => {
+          v.onloadedmetadata = res;
+          v.onerror = () => rej(new Error("video"));
+        });
+        const D = v.duration && isFinite(v.duration) ? v.duration : 4;
+        const N = Math.max(4, Math.min(10, Math.round(D / 2)));
+        const frames = [];
+        for (let i = 0; i < N; i++) {
+          const tt = Math.min(Math.max(0.05, D - 0.1), (i + 0.5) * (D / N));
+          await new Promise((res, rej) => {
+            const to = setTimeout(() => rej(new Error("seek")), 5e3);
+            v.onseeked = () => {
+              clearTimeout(to);
+              res();
+            };
+            v.currentTime = tt;
+          });
+          const c = coverDraw(v, v.videoWidth || 640, v.videoHeight || 360, 320, 180);
+          frames.push({ src: c.toDataURL("image/jpeg", 0.55), avg: avgOf(c) });
+        }
+        URL.revokeObjectURL(url);
+        upSong(song.id, "lyrics", { media: { kind: "video", name: file.name, frameDur: Math.max(0.3, D / N), frames } });
+      } else {
+        setMediaErr("Formato no reconocido: carga una imagen o un v\xEDdeo.");
+      }
+    } catch (err) {
+      setMediaErr("No se pudo procesar el archivo. Prueba con JPG/PNG o un v\xEDdeo MP4 (H.264).");
+    }
+    setProcMedia(false);
+  };
+  const idx = songs.indexOf(song);
+  const nav = (d) => {
+    const n = songs[idx + d];
+    if (n) setSelId(n.id);
+  };
+  const renderStageLines = (text) => (text || "").split("\n").map((line, i) => {
+    const isMark = line.trim().startsWith("[");
+    return /* @__PURE__ */ React.createElement(
+      "p",
+      {
+        key: i,
+        className: isMark ? "alt-display font-bold mt-8 mb-2 text-xl md:text-2xl" : "text-3xl md:text-4xl font-semibold",
+        style: { color: isMark ? t.accent : t.text, lineHeight: 1.5 }
+      },
+      line || "\xA0"
+    );
+  });
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    SectionHead,
+    {
+      t,
+      title: "Letras y proyecci\xF3n",
+      desc: "Letra, cambios de escena y qu\xE9 proyectar en pantalla, por tema.",
+      right: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { t, primary: true, onClick: () => setStageMode(true) }, /* @__PURE__ */ React.createElement(Maximize2, { size: 14 }), " Modo escenario"), /* @__PURE__ */ React.createElement(ConfirmBtn, { t, onConfirm: () => songs.forEach((s) => upSong(s.id, null, { lyrics: emptyLyrics() })), label: "Vaciar letras" }))
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "flex flex-col md:flex-row gap-4" }, /* @__PURE__ */ React.createElement("div", { className: "md:w-56 flex md:flex-col gap-1.5 overflow-x-auto md:overflow-visible pb-1" }, songs.map((s, i) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: s.id,
+      onClick: () => setSelId(s.id),
+      className: "flex items-center gap-2 rounded px-3 py-2 text-left text-sm whitespace-nowrap md:whitespace-normal",
+      style: s.id === song.id ? { background: t.accentDim, border: `1px solid ${t.accent}`, color: t.text } : { background: t.panel, border: `1px solid ${t.border}`, color: t.sub }
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "alt-display font-bold", style: { color: s.id === song.id ? t.accent : t.sub } }, i + 1),
+    /* @__PURE__ */ React.createElement("span", { className: "truncate" }, s.title)
+  ))), /* @__PURE__ */ React.createElement("div", { className: "flex-1 rounded-lg p-4", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-2 mb-3" }, [["letra", "Letra"], ["escena", "Cambios de escena"], ["proyeccion", "Proyecci\xF3n"]].map(([k, lab]) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: k,
+      onClick: () => setSub(k),
+      className: "alt-display rounded px-3 py-1 text-xs font-bold",
+      style: sub === k ? { background: t.text, color: t.bg, border: "1px solid transparent" } : { background: "transparent", color: t.sub, border: `1px solid ${t.border}` }
+    },
+    lab
+  ))), sub === "letra" && /* @__PURE__ */ React.createElement(F, { t, label: "Letra completa \xB7 marca secciones con [Verso], [Estribillo]\u2026" }, /* @__PURE__ */ React.createElement(
+    Txa,
+    {
+      t,
+      rows: 16,
+      value: song.lyrics.text,
+      className: "text-base",
+      onChange: (e) => upSong(song.id, "lyrics", { text: e.target.value }),
+      placeholder: "[Verso 1]\n\u2026\n\n[Estribillo]\n\u2026"
+    }
+  )), sub === "escena" && /* @__PURE__ */ React.createElement(F, { t, label: "Cambios de escena \xB7 momento, acci\xF3n, qui\xE9n se mueve" }, /* @__PURE__ */ React.createElement(
+    Txa,
+    {
+      t,
+      rows: 12,
+      value: song.lyrics.scenes,
+      onChange: (e) => upSong(song.id, "lyrics", { scenes: e.target.value }),
+      placeholder: "Comp\xE1s 8: entra Ariana por la derecha\nPuente: David pasa al APC\u2026"
+    }
+  )), sub === "proyeccion" && /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, /* @__PURE__ */ React.createElement(F, { t, label: "Qu\xE9 proyectar en pantalla en cada momento del tema" }, /* @__PURE__ */ React.createElement(
+    Txa,
+    {
+      t,
+      rows: 8,
+      value: song.lyrics.projection,
+      onChange: (e) => upSong(song.id, "lyrics", { projection: e.target.value }),
+      placeholder: "Intro: negro con logo\nVerso 1: loop videoclip\u2026"
+    }
+  )), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3", style: { background: t.panel2, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-3 mb-2" }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs font-bold", style: { color: t.sub } }, "VISUAL PARA LA PANTALLA \xB7 LOGO, IMAGEN O V\xCDDEO"), /* @__PURE__ */ React.createElement("label", { className: "ml-auto inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm cursor-pointer", style: { border: `1px solid ${t.border}`, color: t.text, opacity: procMedia ? 0.5 : 1 } }, /* @__PURE__ */ React.createElement(Upload, { size: 14 }), " ", procMedia ? "Procesando\u2026" : song.lyrics.media ? "Cambiar visual" : "Cargar imagen o v\xEDdeo", /* @__PURE__ */ React.createElement("input", { type: "file", accept: "image/*,video/*", className: "hidden", onChange: onMediaFile, disabled: procMedia }))), song.lyrics.media && song.lyrics.media.frames && song.lyrics.media.frames.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "flex gap-1 overflow-x-auto" }, song.lyrics.media.frames.map((fr, i) => /* @__PURE__ */ React.createElement("img", { key: i, src: fr.src, alt: "", className: "h-16 rounded flex-shrink-0", style: { border: `1px solid ${t.border}` } }))), /* @__PURE__ */ React.createElement("div", { className: "text-xs", style: { color: t.sub } }, /* @__PURE__ */ React.createElement("p", { className: "font-semibold", style: { color: t.text } }, song.lyrics.media.name), /* @__PURE__ */ React.createElement("p", null, song.lyrics.media.kind === "video" ? `v\xEDdeo aproximado \xB7 ${song.lyrics.media.frames.length} fotogramas en bucle (${Math.round(song.lyrics.media.frameDur * song.lyrics.media.frames.length)}s)` : "imagen fija", " \xB7 ", Math.round(song.lyrics.media.frames.reduce((a, fr) => a + fr.src.length, 0) * 0.75 / 1024), " KB guardados")), /* @__PURE__ */ React.createElement("div", { className: "ml-auto" }, /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Quitar visual", onClick: () => upSong(song.id, "lyrics", { media: null }) }, /* @__PURE__ */ React.createElement(Trash2, { size: 15 })))), mediaErr && /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-2", style: { color: t.accent } }, mediaErr), /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-2", style: { color: t.sub } }, "Se comprime autom\xE1ticamente para que no pese: la imagen a 512\xD7288 y el v\xEDdeo como fotogramas de 320\xD7180 que rotan en bucle siguiendo su duraci\xF3n real. Es la aproximaci\xF3n que se ver\xE1 en la pantalla del visualizador 3D (Directo y Timeline); el archivo original de proyecci\xF3n no se guarda aqu\xED."))))), stageMode && /* @__PURE__ */ React.createElement("div", { className: "fixed inset-0 z-50 overflow-y-auto px-6 py-10 md:px-16", style: { background: t.bg } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3 mb-8 sticky top-0 py-2", style: { background: t.bg } }, /* @__PURE__ */ React.createElement("button", { onClick: () => nav(-1), disabled: idx === 0, className: "rounded p-2 disabled:opacity-30", style: { border: `1px solid ${t.border}`, color: t.text } }, /* @__PURE__ */ React.createElement(ChevronUp, { size: 18 })), /* @__PURE__ */ React.createElement("button", { onClick: () => nav(1), disabled: idx === songs.length - 1, className: "rounded p-2 disabled:opacity-30", style: { border: `1px solid ${t.border}`, color: t.text } }, /* @__PURE__ */ React.createElement(ChevronDown, { size: 18 })), /* @__PURE__ */ React.createElement("div", { className: "flex-1" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-xl md:text-2xl font-bold", style: { color: t.text } }, /* @__PURE__ */ React.createElement("span", { style: { color: t.accent } }, idx + 1, " \xB7"), " ", song.title), /* @__PURE__ */ React.createElement("span", { className: "text-sm ml-3", style: { color: t.sub } }, song.bpm ? song.bpm + " BPM" : "")), /* @__PURE__ */ React.createElement("button", { onClick: () => setStageMode(false), className: "rounded p-2", style: { border: `1px solid ${t.border}`, color: t.text } }, /* @__PURE__ */ React.createElement(X, { size: 18 }))), /* @__PURE__ */ React.createElement("div", { className: "max-w-3xl" }, renderStageLines(song.lyrics.text || "(sin letra)")), song.lyrics.scenes && /* @__PURE__ */ React.createElement("div", { className: "mt-10 rounded-lg p-4", style: { background: t.panel, border: `1px solid ${t.accent}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-sm font-bold mb-1", style: { color: t.accent } }, "Cambios de escena"), /* @__PURE__ */ React.createElement("p", { className: "text-lg whitespace-pre-wrap", style: { color: t.text } }, song.lyrics.scenes))));
+}
+function Stage3D({ t, elements, lightingRef = null, beams = false, height = 440, screenText = "", screenMedia = null }) {
+  const mountRef = useRef(null);
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+    const w = mount.clientWidth || 600;
+    const h = height;
+    const bg = new THREE.Color(t.dark ? 856600 : 15133681);
+    const scene = new THREE.Scene();
+    scene.background = bg;
+    scene.fog = new THREE.Fog(bg, 16, 34);
+    const cam = new THREE.PerspectiveCamera(50, w / h, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(window.devicePixelRatio || 1);
+    renderer.setSize(w, h);
+    mount.appendChild(renderer.domElement);
+    scene.add(new THREE.AmbientLight(16777215, lightingRef ? t.dark ? 0.38 : 0.72 : t.dark ? 0.55 : 0.85));
+    const dl = new THREE.DirectionalLight(16777215, lightingRef ? 0.45 : 0.7);
+    dl.position.set(5, 9, 7);
+    scene.add(dl);
+    const pl = new THREE.PointLight(15084111, lightingRef ? 0.2 : t.dark ? 0.9 : 0.35, 14);
+    pl.position.set(0, 3, -1.5);
+    scene.add(pl);
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(10.6, 0.2, 6.6),
+      new THREE.MeshStandardMaterial({ color: t.dark ? 1712688 : 13226716 })
+    );
+    floor.position.y = -0.1;
+    scene.add(floor);
+    const grid = new THREE.GridHelper(10, 10, t.dark ? 3820128 : 10465474, t.dark ? 2503234 : 12174545);
+    grid.position.y = 0.01;
+    scene.add(grid);
+    const pub = new THREE.Mesh(
+      new THREE.BoxGeometry(10.6, 0.06, 1.4),
+      new THREE.MeshStandardMaterial({ color: 15084111, transparent: true, opacity: 0.22 })
+    );
+    pub.position.set(0, 0.03, 4.1);
+    scene.add(pub);
+    const makeLabel = (text) => {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 64;
+      const g = c.getContext("2d");
+      g.fillStyle = "rgba(10,14,20,0.72)";
+      g.fillRect(0, 8, 256, 48);
+      g.font = "bold 26px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+      g.fillStyle = "#fff";
+      g.textAlign = "center";
+      g.fillText((text || "").toUpperCase().slice(0, 18), 128, 42);
+      const tex = new THREE.CanvasTexture(c);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+      sp.scale.set(1.7, 0.42, 1);
+      return sp;
+    };
+    const group = new THREE.Group();
+    scene.add(group);
+    const mat = (hex, extra = {}) => new THREE.MeshStandardMaterial({ color: hex, ...extra });
+    const marcoMats = [];
+    const screenDatas = [];
+    const fixtures = [];
+    const groupSpots = {};
+    let glow = null;
+    if (lightingRef) {
+      glow = new THREE.PointLight(15084111, 0, 13);
+      glow.position.set(0, 2.2, -1.2);
+      scene.add(glow);
+      const trussMat = new THREE.MeshStandardMaterial({ color: 2304564, metalness: 0.4, roughness: 0.6 });
+      const mkTruss = (z, y, len) => {
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, len, 8), trussMat);
+        tube.rotation.z = Math.PI / 2;
+        tube.position.set(0, y, z);
+        scene.add(tube);
+        const tube2 = tube.clone();
+        tube2.position.y = y - 0.18;
+        scene.add(tube2);
+      };
+      const headBodyMat = new THREE.MeshStandardMaterial({ color: 1316895, metalness: 0.5, roughness: 0.5 });
+      const beamGeo = new THREE.ConeGeometry(0.14, 1, 16, 1, true);
+      beamGeo.translate(0, -0.5, 0);
+      const poolGeo = new THREE.CircleGeometry(1, 24);
+      const mkHead = (x, y, z, group2, idx, facing) => {
+        const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.1), headBodyMat);
+        bracket.position.set(x, y - 0.08, z);
+        scene.add(bracket);
+        const head = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.32, 12), headBodyMat);
+        body.rotation.x = Math.PI / 2;
+        const lensMat = new THREE.MeshBasicMaterial({ color: 1118481 });
+        const lens = new THREE.Mesh(new THREE.CircleGeometry(0.075, 12), lensMat);
+        lens.position.z = 0.165;
+        head.add(body, lens);
+        head.position.set(x, y - 0.3, z);
+        scene.add(head);
+        let beam = null, beamMat = null;
+        if (beams) {
+          beamMat = new THREE.MeshBasicMaterial({ color: 16777215, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+          beam = new THREE.Mesh(beamGeo, beamMat);
+          beam.position.set(x, y - 0.3, z);
+          scene.add(beam);
+        }
+        const poolMat = new THREE.MeshBasicMaterial({ color: 16777215, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+        const poolGroup = new THREE.Group();
+        const pool = new THREE.Mesh(poolGeo, poolMat);
+        pool.rotation.x = -Math.PI / 2;
+        poolGroup.add(pool);
+        scene.add(poolGroup);
+        fixtures.push({ head, lensMat, beam, beamMat, pool, poolMat, poolGroup, x, y: y - 0.3, z, group: group2, idx, facing });
+      };
+      mkTruss(-3.45, 4.35, 10.4);
+      for (let i = 0; i < 6; i++) mkHead(-3.75 + i * 1.5, 4.35, -3.45, "back", i, 1);
+      mkTruss(3.6, 4.5, 10.4);
+      for (let i = 0; i < 4; i++) mkHead(-3.3 + i * 2.2, 4.5, 3.6, "front", i, -1);
+      const mkGroupSpot = (y, z, tz) => {
+        const sl = new THREE.SpotLight(16777215, 0, 22, 0.75, 0.9);
+        sl.position.set(0, y, z);
+        sl.target.position.set(0, 0.6, tz);
+        scene.add(sl);
+        scene.add(sl.target);
+        return sl;
+      };
+      groupSpots.back = mkGroupSpot(4.25, -3.45, 0.8);
+      groupSpots.front = mkGroupSpot(4.4, 3.6, -0.2);
+    }
+    const _cA = new THREE.Color();
+    const _dir = new THREE.Vector3(), _down = new THREE.Vector3(0, -1, 0);
+    const groupCounts = { back: 6, front: 4 };
+    const effectMod = (ef, now, idx, count) => {
+      if (ef === "strobe") return Math.floor(now / 60) % 2;
+      if (ef === "pulse") return 0.55 + 0.45 * Math.sin(now / 280);
+      if (ef === "chase") return (Math.floor(now / 150) + idx) % Math.max(1, count) === 0 ? 1 : 0.08;
+      return 1;
+    };
+    const applyLighting = () => {
+      const L = lightingRef && lightingRef.current;
+      if (!L) return;
+      const now = performance.now();
+      const efM = L.marcos && L.marcos.effect || "static";
+      const rgbM = hexToRgbArr(L.marcos && L.marcos.hex);
+      _cA.setRGB(rgbM[0] / 255, rgbM[1] / 255, rgbM[2] / 255);
+      const mi = (L.marcos && typeof L.marcos.intensity === "number" ? L.marcos.intensity : 75) / 100;
+      marcoMats.forEach((m, i) => {
+        const k = mi * effectMod(efM, now, i, marcoMats.length);
+        m.emissive.setRGB(_cA.r * k, _cA.g * k, _cA.b * k);
+      });
+      if (glow) {
+        const gm = efM === "chase" ? 1 : effectMod(efM, now, 0, 1);
+        glow.color.copy(_cA);
+        glow.intensity = mi * gm * (t.dark ? 1.6 : 0.5);
+      }
+      const groupData = {};
+      ["front", "back"].forEach((gname) => {
+        const cfg = L[gname] || {};
+        const rgb = hexToRgbArr(cfg.hex);
+        groupData[gname] = {
+          r: rgb[0] / 255,
+          g: rgb[1] / 255,
+          b: rgb[2] / 255,
+          k: (typeof cfg.intensity === "number" ? cfg.intensity : 0) / 100,
+          pan: Number(cfg.pan) || 0,
+          tilt: Math.max(3, Math.min(84, Number(cfg.tilt) || 30)),
+          spread: Number(cfg.spread) || 0,
+          effect: cfg.effect || "static"
+        };
+      });
+      fixtures.forEach((f) => {
+        const gd = groupData[f.group];
+        if (!gd) return;
+        const n = groupCounts[f.group];
+        const ci = f.idx - (n - 1) / 2;
+        const pr = (gd.pan + gd.spread * ci) * Math.PI / 180;
+        const tr = gd.tilt * Math.PI / 180;
+        _dir.set(Math.sin(pr) * Math.sin(tr), -Math.cos(tr), f.facing * Math.cos(pr) * Math.sin(tr));
+        const km = gd.k * effectMod(gd.effect, now, f.idx, n);
+        f.head.lookAt(f.x + _dir.x, f.y + _dir.y, f.z + _dir.z);
+        f.lensMat.color.setRGB(0.05 + gd.r * km, 0.05 + gd.g * km, 0.05 + gd.b * km);
+        const dist = _dir.y < -0.05 ? Math.min(14, -f.y / _dir.y) : 14;
+        if (f.beam) {
+          f.beam.quaternion.setFromUnitVectors(_down, _dir);
+          f.beam.scale.setScalar(Math.max(0.1, dist));
+          f.beamMat.color.setRGB(gd.r, gd.g, gd.b);
+          f.beamMat.opacity = km * (t.dark ? 0.16 : 0.08);
+        }
+        const hitX = f.x + _dir.x * dist, hitZ = f.z + _dir.z * dist;
+        const onStage = _dir.y < -0.05 && hitX > -5.3 && hitX < 5.3 && hitZ > -3.3 && hitZ < 3.4;
+        if (onStage) {
+          const r = 0.14 * dist;
+          const elong = 1 / Math.max(0.28, -_dir.y);
+          f.poolGroup.position.set(hitX, 0.02, hitZ);
+          f.poolGroup.rotation.y = Math.atan2(_dir.x, _dir.z);
+          f.pool.scale.set(r, r * elong, 1);
+          f.poolMat.color.setRGB(gd.r, gd.g, gd.b);
+          f.poolMat.opacity = km * (t.dark ? 0.42 : 0.25) / Math.max(1, elong * 0.7);
+        } else {
+          f.poolMat.opacity = 0;
+        }
+      });
+      ["front", "back"].forEach((gname) => {
+        const sl = groupSpots[gname];
+        if (!sl) return;
+        const gd = groupData[gname];
+        const km = gd.k * (gd.effect === "strobe" ? Math.floor(now / 60) % 2 : gd.effect === "pulse" ? 0.55 + 0.45 * Math.sin(now / 280) : 1);
+        sl.color.setRGB(gd.r, gd.g, gd.b);
+        sl.intensity = km * 1.7;
+        const pr = gd.pan * Math.PI / 180, tr = gd.tilt * Math.PI / 180;
+        const f0 = gname === "front" ? -1 : 1;
+        const reach = 4.2 / Math.max(0.3, Math.cos(tr));
+        sl.target.position.set(
+          Math.sin(pr) * Math.sin(tr) * reach,
+          Math.max(0.15, sl.position.y - Math.cos(tr) * reach),
+          sl.position.z + f0 * Math.cos(pr) * Math.sin(tr) * reach
+        );
+      });
+      const sc = L.screen || {};
+      const ks = (typeof sc.intensity === "number" ? sc.intensity : 0) / 100;
+      const rgbS = hexToRgbArr(sc.hex);
+      screenDatas.forEach((sd) => {
+        if (!sd.mat) return;
+        let er = 0.35 + rgbS[0] / 255 * 0.65, eg = 0.35 + rgbS[1] / 255 * 0.65, eb = 0.35 + rgbS[2] / 255 * 0.65;
+        let sr = rgbS[0] / 255, sg = rgbS[1] / 255, sb = rgbS[2] / 255;
+        if (sd.imgs && sd.imgs.length) {
+          const idx = sd.imgs.length > 1 ? Math.floor(now / (sd.frameDur * 1e3)) % sd.imgs.length : 0;
+          if (idx !== sd.lastIdx) {
+            const im = sd.imgs[idx];
+            if (im.complete && im.naturalWidth) {
+              sd.drawFrame(im);
+              sd.lastIdx = idx;
+            }
+          }
+          er = 0.95;
+          eg = 0.95;
+          eb = 0.95;
+          const avg = sd.avgs[sd.lastIdx >= 0 ? sd.lastIdx : 0] || [180, 190, 210];
+          sr = avg[0] / 255;
+          sg = avg[1] / 255;
+          sb = avg[2] / 255;
+        }
+        sd.mat.emissiveIntensity = 0.15 + ks * 1.6;
+        sd.mat.emissive.setRGB(er, eg, eb);
+        if (sd.spill) {
+          sd.spill.color.setRGB(sr, sg, sb);
+          sd.spill.intensity = ks * (t.dark ? 1.1 : 0.4);
+        }
+      });
+    };
+    elements.forEach((el) => {
+      const cfg = ELEMENT_TYPES[el.type] || ELEMENT_TYPES.decorado;
+      const g = new THREE.Group();
+      let topY = cfg.h;
+      if (el.type === "pantalla") {
+        let smat;
+        let sdScreen = null;
+        if (lightingRef) {
+          smat = new THREE.MeshStandardMaterial({ color: 658964, emissive: 16777215, emissiveIntensity: 0.5 });
+          const cnv = document.createElement("canvas");
+          cnv.width = 512;
+          cnv.height = 288;
+          const gg = cnv.getContext("2d");
+          const tex = new THREE.CanvasTexture(cnv);
+          smat.map = tex;
+          smat.emissiveMap = tex;
+          sdScreen = { mat: smat, spill: null, imgs: null, avgs: null, frameDur: 1, lastIdx: -1, drawFrame: null };
+          if (screenMedia && screenMedia.frames && screenMedia.frames.length) {
+            sdScreen.drawFrame = (img) => {
+              const s = Math.max(512 / img.naturalWidth, 288 / img.naturalHeight);
+              gg.fillStyle = "#000";
+              gg.fillRect(0, 0, 512, 288);
+              gg.drawImage(img, (512 - img.naturalWidth * s) / 2, (288 - img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s);
+              tex.needsUpdate = true;
+            };
+            sdScreen.imgs = screenMedia.frames.map((fr) => {
+              const im = new Image();
+              im.src = fr.src;
+              return im;
+            });
+            sdScreen.avgs = screenMedia.frames.map((fr) => fr.avg || [180, 190, 210]);
+            sdScreen.frameDur = Math.max(0.25, Number(screenMedia.frameDur) || 1);
+            gg.fillStyle = "#05070c";
+            gg.fillRect(0, 0, 512, 288);
+            tex.needsUpdate = true;
+            const first = sdScreen.imgs[0];
+            first.onload = () => {
+              if (sdScreen.lastIdx < 0) {
+                sdScreen.drawFrame(first);
+                sdScreen.lastIdx = 0;
+              }
+            };
+            if (first.complete && first.naturalWidth) {
+              sdScreen.drawFrame(first);
+              sdScreen.lastIdx = 0;
+            }
+          } else {
+            gg.fillStyle = "#05070c";
+            gg.fillRect(0, 0, 512, 288);
+            const grad = gg.createRadialGradient(256, 144, 30, 256, 144, 320);
+            grad.addColorStop(0, "rgba(90,120,160,0.4)");
+            grad.addColorStop(1, "rgba(0,0,0,0)");
+            gg.fillStyle = grad;
+            gg.fillRect(0, 0, 512, 288);
+            gg.strokeStyle = "rgba(255,255,255,0.18)";
+            gg.strokeRect(6, 6, 500, 276);
+            gg.fillStyle = "#fff";
+            gg.textAlign = "center";
+            gg.font = "bold 30px 'Barlow Condensed','Arial Narrow',sans-serif";
+            const words = String(screenText || "Proyecci\xF3n \u2014 def\xEDnela en \xABLetras y Proyecci\xF3n\xBB").split(/\s+/);
+            const lines = [];
+            let cur = "";
+            words.forEach((wd) => {
+              if ((cur + " " + wd).trim().length > 30) {
+                lines.push(cur.trim());
+                cur = wd;
+              } else cur += " " + wd;
+            });
+            if (cur.trim()) lines.push(cur.trim());
+            const shown = lines.slice(0, 6);
+            shown.forEach((ln, li) => gg.fillText(ln, 256, 138 + li * 34 - (shown.length - 1) * 17));
+            gg.font = "600 18px 'Barlow Condensed',sans-serif";
+            gg.fillStyle = "rgba(255,255,255,0.4)";
+            gg.fillText("A L T I L L O", 256, 270);
+            tex.needsUpdate = true;
+          }
+        } else {
+          smat = mat(6060697, { emissive: 1978432 });
+        }
+        const screen = new THREE.Mesh(new THREE.BoxGeometry(3, 1.8, 0.12), smat);
+        screen.position.y = 1.55;
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.7, 0.06), mat(3357768));
+        legL.position.set(-1.35, 0.35, 0);
+        const legR = legL.clone();
+        legR.position.x = 1.35;
+        g.add(screen, legL, legR);
+        if (lightingRef && sdScreen) {
+          const spill = new THREE.SpotLight(16777215, 0, 9, 1, 1);
+          spill.position.set(el.x, 1.7, el.z - 3 + 0.2);
+          spill.target.position.set(el.x, 0, el.z - 3 + 2.6);
+          scene.add(spill);
+          scene.add(spill.target);
+          sdScreen.spill = spill;
+          screenDatas.push(sdScreen);
+        }
+        topY = 2.55;
+      } else if (el.type === "marco") {
+        const outer = new THREE.Mesh(new THREE.BoxGeometry(1, 1.4, 0.1), mat(15084111, { emissive: 9047847 }));
+        marcoMats.push(outer.material);
+        outer.position.y = 1.15;
+        const inner = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.16, 0.12), mat(1053981));
+        inner.position.y = 1.15;
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.45, 0.08), mat(3357768));
+        leg.position.y = 0.22;
+        g.add(outer, inner, leg);
+        topY = 2;
+      } else if (el.type === "mic") {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.55, 10), mat(9081760));
+        pole.position.y = 0.78;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 12), mat(14919996));
+        head.position.set(0, 1.58, 0.06);
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.05, 16), mat(3357768));
+        base.position.y = 0.03;
+        g.add(pole, head, base);
+        topY = 1.85;
+      } else if (el.type === "mpc") {
+        const table = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.85, 0.6), mat(2765632));
+        table.position.y = 0.43;
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.07, 0.42), mat(4957096, { emissive: 1194556 }));
+        pad.position.y = 0.9;
+        g.add(table, pad);
+        topY = 1.15;
+      } else if (el.type === "monitor") {
+        const wedge = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.35, 0.45), mat(5858159));
+        wedge.rotation.x = -0.4;
+        wedge.position.y = 0.2;
+        g.add(wedge);
+        topY = 0.6;
+      } else if (el.type === "pa") {
+        const cab = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.5, 0.55), mat(4015698));
+        cab.position.y = 0.75;
+        g.add(cab);
+        topY = 1.8;
+      } else {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(cfg.w, cfg.h, cfg.d + 0.6), mat(parseInt(cfg.color.slice(1), 16)));
+        box.position.y = cfg.h / 2;
+        g.add(box);
+      }
+      const label = makeLabel(el.label);
+      label.position.y = topY + 0.35;
+      g.add(label);
+      g.position.set(el.x, 0, el.z - 3);
+      g.rotation.y = -el.rot * Math.PI / 180;
+      group.add(g);
+    });
+    const target = new THREE.Vector3(0, 0.9, 0.3);
+    let theta = 0, phi = 1.08, radius = 9.5;
+    const place = () => {
+      cam.position.set(
+        target.x + radius * Math.sin(phi) * Math.sin(theta),
+        target.y + radius * Math.cos(phi),
+        target.z + radius * Math.sin(phi) * Math.cos(theta)
+      );
+      cam.lookAt(target);
+    };
+    place();
+    let dragging = false, lx = 0, ly = 0;
+    const el3 = renderer.domElement;
+    el3.style.touchAction = "none";
+    el3.style.cursor = "grab";
+    const onDown = (e) => {
+      dragging = true;
+      lx = e.clientX;
+      ly = e.clientY;
+      el3.setPointerCapture?.(e.pointerId);
+      el3.style.cursor = "grabbing";
+    };
+    const onMove = (e) => {
+      if (!dragging) return;
+      theta -= (e.clientX - lx) * 6e-3;
+      phi = Math.min(1.45, Math.max(0.2, phi - (e.clientY - ly) * 5e-3));
+      lx = e.clientX;
+      ly = e.clientY;
+      place();
+    };
+    const onUp = () => {
+      dragging = false;
+      el3.style.cursor = "grab";
+    };
+    const onWheel = (e) => {
+      e.preventDefault();
+      radius = Math.min(18, Math.max(4, radius + e.deltaY * 0.01));
+      place();
+    };
+    el3.addEventListener("pointerdown", onDown);
+    el3.addEventListener("pointermove", onMove);
+    el3.addEventListener("pointerup", onUp);
+    el3.addEventListener("pointerleave", onUp);
+    el3.addEventListener("wheel", onWheel, { passive: false });
+    let raf;
+    const loop = () => {
+      applyLighting();
+      renderer.render(scene, cam);
+      raf = requestAnimationFrame(loop);
+    };
+    loop();
+    return () => {
+      cancelAnimationFrame(raf);
+      el3.removeEventListener("pointerdown", onDown);
+      el3.removeEventListener("pointermove", onMove);
+      el3.removeEventListener("pointerup", onUp);
+      el3.removeEventListener("pointerleave", onUp);
+      el3.removeEventListener("wheel", onWheel);
+      renderer.dispose();
+      if (el3.parentNode === mount) mount.removeChild(el3);
+    };
+  }, [elements, t.dark, beams, height, screenText, screenMedia]);
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { ref: mountRef, className: "w-full rounded-lg overflow-hidden", style: { border: `1px solid ${t.border}`, minHeight: height } }), /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-2", style: { color: t.sub } }, "Arrastra para orbitar \xB7 rueda o pellizco para acercar. La franja carmes\xED marca el p\xFAblico."));
+}
+function StageModule({ t, stage, setStage }) {
+  const [view, setView] = useState("2d");
+  const [selId, setSelId] = useState(null);
+  const [tplName, setTplName] = useState("");
+  const svgRef = useRef(null);
+  const dragRef = useRef(null);
+  const els = stage.elements;
+  const sel = els.find((e) => e.id === selId) || null;
+  const setEls = (fn) => setStage((s) => ({ ...s, elements: typeof fn === "function" ? fn(s.elements) : fn }));
+  const upEl = (id, patch) => setEls((es) => es.map((e) => e.id === id ? { ...e, ...patch } : e));
+  const addEl = (type) => {
+    const n = { id: uid(), type, label: ELEMENT_TYPES[type].label, x: 0, z: 3, rot: 0 };
+    setEls((es) => [...es, n]);
+    setSelId(n.id);
+  };
+  const svgPoint = (e) => {
+    const r = svgRef.current.getBoundingClientRect();
+    const vx = (e.clientX - r.left) / r.width * 1e3;
+    const vy = (e.clientY - r.top) / r.height * 660;
+    return { x: Math.min(4.85, Math.max(-4.85, vx / 100 - 5)), z: Math.min(5.85, Math.max(0.15, vy / 100)) };
+  };
+  const onPointerMove = (e) => {
+    if (dragRef.current) upEl(dragRef.current, svgPoint(e));
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+  };
+  const saveTpl = () => {
+    const name = tplName.trim();
+    if (!name) return;
+    setStage((s) => ({ ...s, templates: { ...s.templates, [name]: JSON.parse(JSON.stringify(s.elements)) } }));
+    setTplName("");
+  };
+  const loadTpl = (name) => setStage((s) => ({ ...s, elements: JSON.parse(JSON.stringify(s.templates[name] || [])) }));
+  const delTpl = (name) => setStage((s) => {
+    const tp = { ...s.templates };
+    delete tp[name];
+    return { ...s, templates: tp };
+  });
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    SectionHead,
+    {
+      t,
+      title: "Plano de escenario",
+      desc: "Vista cenital editable y vista 3D en perspectiva. Guarda plantillas por sala.",
+      right: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { t, primary: view === "2d", onClick: () => setView("2d") }, "Cenital 2D"), /* @__PURE__ */ React.createElement(Btn, { t, primary: view === "3d", onClick: () => setView("3d") }, "Vista 3D"), /* @__PURE__ */ React.createElement(ConfirmBtn, { t, onConfirm: () => {
+        setEls(seedStageElements());
+        setSelId(null);
+      }, label: "Restablecer plano" }))
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-2 mb-3" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-xs", style: { color: t.sub } }, "A\xF1adir:"), Object.entries(ELEMENT_TYPES).map(([k, cfg]) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: k,
+      onClick: () => addEl(k),
+      className: "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs",
+      style: { border: `1px solid ${t.border}`, color: t.text, background: t.panel }
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "inline-block w-2.5 h-2.5 rounded-full", style: { background: cfg.color } }),
+    cfg.label
+  ))), view === "2d" ? /* @__PURE__ */ React.createElement("div", { className: "rounded-lg overflow-hidden", style: { border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement(
+    "svg",
+    {
+      ref: svgRef,
+      viewBox: "0 0 1000 660",
+      className: "w-full block select-none",
+      style: { background: t.dark ? "#0d1218" : "#e6ebf1", touchAction: "none" },
+      onPointerMove,
+      onPointerUp: endDrag,
+      onPointerLeave: endDrag,
+      onPointerDown: (e) => {
+        if (e.target === svgRef.current) setSelId(null);
+      }
+    },
+    /* @__PURE__ */ React.createElement("rect", { x: "0", y: "0", width: "1000", height: "600", fill: t.dark ? "#131a24" : "#d7dfe8" }),
+    Array.from({ length: 9 }, (_, i) => /* @__PURE__ */ React.createElement("line", { key: "v" + i, x1: (i + 1) * 100, y1: "0", x2: (i + 1) * 100, y2: "600", stroke: t.dark ? "#222c3a" : "#c2ccd8", strokeWidth: "1" })),
+    Array.from({ length: 5 }, (_, i) => /* @__PURE__ */ React.createElement("line", { key: "h" + i, x1: "0", y1: (i + 1) * 100, x2: "1000", y2: (i + 1) * 100, stroke: t.dark ? "#222c3a" : "#c2ccd8", strokeWidth: "1" })),
+    /* @__PURE__ */ React.createElement("text", { x: "500", y: "24", textAnchor: "middle", className: "alt-display", fontSize: "18", fill: t.sub, style: { letterSpacing: 3 } }, "FONDO DE ESCENARIO \xB7 10 m"),
+    /* @__PURE__ */ React.createElement("rect", { x: "0", y: "600", width: "1000", height: "60", fill: t.dark ? "rgba(230,42,79,0.16)" : "rgba(193,18,54,0.10)" }),
+    /* @__PURE__ */ React.createElement("text", { x: "500", y: "638", textAnchor: "middle", className: "alt-display", fontSize: "20", fill: t.accent, style: { letterSpacing: 5 } }, "P\xDABLICO"),
+    els.map((el) => {
+      const cfg = ELEMENT_TYPES[el.type];
+      const cx = (el.x + 5) * 100, cy = el.z * 100;
+      const w = cfg.w * 100, d = Math.max(cfg.d * 100, 14);
+      const isSel = el.id === selId;
+      return /* @__PURE__ */ React.createElement(
+        "g",
+        {
+          key: el.id,
+          transform: `translate(${cx},${cy})`,
+          style: { cursor: "grab" },
+          onPointerDown: (e) => {
+            e.stopPropagation();
+            setSelId(el.id);
+            dragRef.current = el.id;
+            svgRef.current.setPointerCapture?.(e.pointerId);
+          }
+        },
+        /* @__PURE__ */ React.createElement("g", { transform: `rotate(${el.rot})` }, el.type === "mic" ? /* @__PURE__ */ React.createElement("circle", { r: "17", fill: cfg.color, stroke: isSel ? t.accent : t.dark ? "#0d1218" : "#fff", strokeWidth: isSel ? 4 : 2 }) : /* @__PURE__ */ React.createElement(
+          "rect",
+          {
+            x: -w / 2,
+            y: -d / 2,
+            width: w,
+            height: d,
+            rx: "4",
+            fill: cfg.color,
+            stroke: isSel ? t.dark ? "#fff" : "#1c2430" : t.dark ? "#0d1218" : "#fff",
+            strokeWidth: isSel ? 3.5 : 2
+          }
+        ), el.type !== "mic" && /* @__PURE__ */ React.createElement("line", { x1: "0", y1: -d / 2, x2: "0", y2: -d / 2 - 10, stroke: cfg.color, strokeWidth: "3" })),
+        /* @__PURE__ */ React.createElement(
+          "text",
+          {
+            y: Math.max(d / 2, 17) + 20,
+            textAnchor: "middle",
+            fontSize: "15",
+            fontWeight: "600",
+            fill: t.dark ? "#ecf0f5" : "#1c2430",
+            style: { paintOrder: "stroke", stroke: t.dark ? "#0d1218" : "#e6ebf1", strokeWidth: 4 }
+          },
+          el.label
+        )
+      );
+    })
+  )) : /* @__PURE__ */ React.createElement(Stage3D, { t, elements: els }), sel && /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3 mt-3 flex flex-wrap items-center gap-3", style: { background: t.panel, border: `1px solid ${t.accent}` } }, /* @__PURE__ */ React.createElement("span", { className: "inline-block w-3 h-3 rounded-full", style: { background: ELEMENT_TYPES[sel.type].color } }), /* @__PURE__ */ React.createElement(Inp, { t, value: sel.label, onChange: (e) => upEl(sel.id, { label: e.target.value }), className: "max-w-[220px]" }), /* @__PURE__ */ React.createElement("span", { className: "text-xs", style: { color: t.sub } }, "x ", sel.x.toFixed(1), " m \xB7 fondo ", sel.z.toFixed(1), " m \xB7 ", sel.rot, "\xB0"), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Girar -15\xB0", onClick: () => upEl(sel.id, { rot: (sel.rot - 15 + 360) % 360 }) }, /* @__PURE__ */ React.createElement(RotateCcw, { size: 15 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Girar +15\xB0", onClick: () => upEl(sel.id, { rot: (sel.rot + 15) % 360 }) }, /* @__PURE__ */ React.createElement(RotateCw, { size: 15 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Eliminar", onClick: () => {
+    setEls((es) => es.filter((x) => x.id !== sel.id));
+    setSelId(null);
+  } }, /* @__PURE__ */ React.createElement(Trash2, { size: 15 }))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-3 mt-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-2 text-xs", style: { color: t.sub } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display" }, "Leyenda:"), Object.values(ELEMENT_TYPES).map((cfg) => /* @__PURE__ */ React.createElement("span", { key: cfg.label, className: "inline-flex items-center gap-1" }, /* @__PURE__ */ React.createElement("span", { className: "inline-block w-2.5 h-2.5 rounded-full", style: { background: cfg.color } }), cfg.label)))), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 mt-4", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs mb-2", style: { color: t.sub } }, "Plantillas de escenario (por sala)"), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-2" }, /* @__PURE__ */ React.createElement(Inp, { t, value: tplName, onChange: (e) => setTplName(e.target.value), placeholder: "ej. La Modernez, Caf\xE9 La Palma\u2026", className: "max-w-[260px]" }), /* @__PURE__ */ React.createElement(Btn, { t, primary: true, onClick: saveTpl }, /* @__PURE__ */ React.createElement(Save, { size: 14 }), " Guardar plantilla")), Object.keys(stage.templates || {}).length > 0 && /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap gap-2 mt-3" }, Object.keys(stage.templates).map((name) => /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      key: name,
+      className: "inline-flex items-center gap-2 rounded-full pl-3 pr-1 py-1 text-sm",
+      style: { border: `1px solid ${t.border}`, color: t.text, background: t.panel2 }
+    },
+    name,
+    /* @__PURE__ */ React.createElement("button", { onClick: () => loadTpl(name), className: "rounded-full px-2 py-0.5 text-xs", style: { background: t.accent, color: "#fff" } }, "Cargar"),
+    /* @__PURE__ */ React.createElement("button", { onClick: () => delTpl(name), className: "rounded-full p-1", style: { color: t.sub } }, /* @__PURE__ */ React.createElement(X, { size: 13 }))
+  )))));
+}
+function RiderModule({ t, rider, setRider, outputs, songs }) {
+  const [copied, setCopied] = useState(false);
+  const upMidi = (id, patch) => setRider((r) => ({ ...r, midi: r.midi.map((m) => m.id === id ? { ...m, ...patch } : m) }));
+  const signalLabel = { audio: "Audio", click: "Click / metr\xF3nomo", trigger: "Trigger de control" };
+  const riderText = () => {
+    const L = [];
+    L.push("ALTILLO \u2014 RIDER T\xC9CNICO", "Folklore transg\xE9nico \xB7 " + (/* @__PURE__ */ new Date()).toLocaleDateString("es-ES"), "");
+    L.push("CONTACTO T\xC9CNICO: " + [rider.contact.name, rider.contact.phone, rider.contact.email].filter(Boolean).join(" \xB7 "), "");
+    L.push("SALIDAS DE AUDIO (MPC LIVE III, 6 OUT):");
+    outputs.forEach((o, i) => L.push(`  OUT ${i + 1} \u2014 ${o.name} \u2192 ${o.dest} [${signalLabel[o.signal]}]`));
+    L.push("", "ENV\xCDOS MIDI:");
+    rider.midi.forEach((m) => L.push(`  ${m.route} \xB7 Canal ${m.channel} \xB7 ${m.message} \u2014 ${m.purpose}`));
+    L.push("", "PROGRAM CHANGES POR TEMA (orden del set):");
+    songs.forEach((s, i) => L.push(`  PC ${i + 1} \u2014 ${s.title}${s.dmx.scene ? " \u2192 escena " + s.dmx.scene : ""}`));
+    L.push("", "DMX M\xC1STER (mesa anal\xF3gica de luces):");
+    L.push(`  Universo ${rider.dmx.universe} \xB7 Canales ${rider.dmx.range} \xB7 Se\xF1al ${rider.dmx.signal}`);
+    L.push("  Patcheo: " + (rider.dmx.patch || "").replace(/\n/g, " / "));
+    return L.join("\n");
+  };
+  const copyRider = async () => {
+    const txt = riderText();
+    try {
+      await navigator.clipboard.writeText(txt);
+      setCopied(true);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        setCopied(true);
+      } catch {
+      }
+      document.body.removeChild(ta);
+    }
+    setTimeout(() => setCopied(false), 2e3);
+  };
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    SectionHead,
+    {
+      t,
+      title: "Rider t\xE9cnico",
+      desc: "MIDI hacia mesas de sonido profesionales y DMX m\xE1ster para la mesa anal\xF3gica de luces.",
+      right: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Btn, { t, onClick: () => window.print() }, /* @__PURE__ */ React.createElement(Printer, { size: 14 }), " Imprimir / PDF"), /* @__PURE__ */ React.createElement(Btn, { t, primary: true, onClick: copyRider }, copied ? /* @__PURE__ */ React.createElement(Check, { size: 14 }) : /* @__PURE__ */ React.createElement(Copy, { size: 14 }), " ", copied ? "Copiado" : "Copiar como texto"), /* @__PURE__ */ React.createElement(ConfirmBtn, { t, onConfirm: () => setRider(seedRider()), label: "Restablecer rider" }))
+    }
+  ), /* @__PURE__ */ React.createElement("div", { id: "rider-print", className: "rounded-lg p-5 md:p-7", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-baseline justify-between gap-2 pb-4 mb-5", style: { borderBottom: `3px solid ${t.accent}` } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-3xl font-bold", style: { color: t.text } }, "ALTILLO"), /* @__PURE__ */ React.createElement("span", { className: "alt-script text-xl ml-2", style: { color: t.accent } }, "rider t\xE9cnico")), /* @__PURE__ */ React.createElement("span", { className: "text-sm", style: { color: t.sub } }, (/* @__PURE__ */ new Date()).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" }))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6 no-print-hide" }, /* @__PURE__ */ React.createElement(F, { t, label: "Contacto t\xE9cnico" }, /* @__PURE__ */ React.createElement(Inp, { t, value: rider.contact.name, onChange: (e) => setRider((r) => ({ ...r, contact: { ...r.contact, name: e.target.value } })) })), /* @__PURE__ */ React.createElement(F, { t, label: "Tel\xE9fono" }, /* @__PURE__ */ React.createElement(Inp, { t, value: rider.contact.phone, onChange: (e) => setRider((r) => ({ ...r, contact: { ...r.contact, phone: e.target.value } })), placeholder: "+34 \u2026" })), /* @__PURE__ */ React.createElement(F, { t, label: "Email" }, /* @__PURE__ */ React.createElement(Inp, { t, value: rider.contact.email, onChange: (e) => setRider((r) => ({ ...r, contact: { ...r.contact, email: e.target.value } })), placeholder: "\u2026@\u2026" }))), /* @__PURE__ */ React.createElement("h3", { className: "alt-display text-lg font-bold mb-2", style: { color: t.accent } }, "Salidas de audio \xB7 MPC Live III (6 OUT)"), /* @__PURE__ */ React.createElement("p", { className: "text-xs mb-2", style: { color: t.sub } }, "Este bloque se genera autom\xE1ticamente desde la pesta\xF1a \xABSalidas MPC\xBB."), /* @__PURE__ */ React.createElement("div", { className: "overflow-x-auto mb-6" }, /* @__PURE__ */ React.createElement("table", { className: "w-full text-sm", style: { color: t.text } }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", { className: "alt-display text-xs text-left", style: { color: t.sub } }, /* @__PURE__ */ React.createElement("th", { className: "py-1.5 pr-3" }, "Out"), /* @__PURE__ */ React.createElement("th", { className: "py-1.5 pr-3" }, "Nombre"), /* @__PURE__ */ React.createElement("th", { className: "py-1.5 pr-3" }, "Destino"), /* @__PURE__ */ React.createElement("th", { className: "py-1.5" }, "Se\xF1al"))), /* @__PURE__ */ React.createElement("tbody", null, outputs.map((o, i) => /* @__PURE__ */ React.createElement("tr", { key: i, style: { borderTop: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("td", { className: "py-1.5 pr-3 alt-display font-bold", style: { color: t.accent } }, "OUT ", i + 1), /* @__PURE__ */ React.createElement("td", { className: "py-1.5 pr-3" }, o.name || "\u2014"), /* @__PURE__ */ React.createElement("td", { className: "py-1.5 pr-3" }, o.dest || "\u2014"), /* @__PURE__ */ React.createElement("td", { className: "py-1.5" }, signalLabel[o.signal])))))), /* @__PURE__ */ React.createElement("h3", { className: "alt-display text-lg font-bold mb-2", style: { color: t.accent } }, "Env\xEDos MIDI \xB7 mesas de sonido y luces"), /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-2 mb-2" }, rider.midi.map((m) => /* @__PURE__ */ React.createElement("div", { key: m.id, className: "grid grid-cols-2 md:grid-cols-9 gap-2 items-center rounded p-2", style: { background: t.panel2, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement(Inp, { t, value: m.route, onChange: (e) => upMidi(m.id, { route: e.target.value }), placeholder: "Origen \u2192 destino", className: "col-span-2 md:col-span-3", style: { background: t.panel } }), /* @__PURE__ */ React.createElement(Inp, { t, value: m.channel, onChange: (e) => upMidi(m.id, { channel: e.target.value }), placeholder: "Canal", className: "md:col-span-1", style: { background: t.panel } }), /* @__PURE__ */ React.createElement(Inp, { t, value: m.message, onChange: (e) => upMidi(m.id, { message: e.target.value }), placeholder: "Mensaje (PC, Note, Clock\u2026)", className: "md:col-span-2", style: { background: t.panel } }), /* @__PURE__ */ React.createElement(Inp, { t, value: m.purpose, onChange: (e) => upMidi(m.id, { purpose: e.target.value }), placeholder: "Funci\xF3n", className: "md:col-span-2", style: { background: t.panel } }), /* @__PURE__ */ React.createElement("div", { className: "flex justify-end md:col-span-1 no-print-hide" }, /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Eliminar fila", onClick: () => setRider((r) => ({ ...r, midi: r.midi.filter((x) => x.id !== m.id) })) }, /* @__PURE__ */ React.createElement(Trash2, { size: 14 })))))), /* @__PURE__ */ React.createElement("div", { className: "mb-6 no-print-hide" }, /* @__PURE__ */ React.createElement(Btn, { t, onClick: () => setRider((r) => ({ ...r, midi: [...r.midi, { id: uid(), route: "", channel: "", message: "", purpose: "" }] })) }, /* @__PURE__ */ React.createElement(Plus, { size: 14 }), " A\xF1adir env\xEDo MIDI")), /* @__PURE__ */ React.createElement("h3", { className: "alt-display text-lg font-bold mb-2", style: { color: t.accent } }, "Program Changes por tema"), /* @__PURE__ */ React.createElement("p", { className: "text-xs mb-2", style: { color: t.sub } }, "Numerados en el orden del Set List, para que el rider sea autoexplicativo para el t\xE9cnico de luces."), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-x-6 mb-6" }, songs.map((s, i) => /* @__PURE__ */ React.createElement("div", { key: s.id, className: "flex items-baseline gap-2 py-1 text-sm", style: { borderBottom: `1px solid ${t.border}`, color: t.text } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display font-bold", style: { color: t.accent } }, "PC ", i + 1), /* @__PURE__ */ React.createElement("span", { className: "flex-1 truncate" }, s.title), s.dmx.scene && /* @__PURE__ */ React.createElement("span", { className: "text-xs", style: { color: t.sub } }, "\u2192 ", s.dmx.scene)))), /* @__PURE__ */ React.createElement("h3", { className: "alt-display text-lg font-bold mb-2", style: { color: t.accent } }, "DMX M\xE1ster \xB7 mesa anal\xF3gica de luces"), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3" }, /* @__PURE__ */ React.createElement(F, { t, label: "Universo" }, /* @__PURE__ */ React.createElement(Inp, { t, value: rider.dmx.universe, onChange: (e) => setRider((r) => ({ ...r, dmx: { ...r.dmx, universe: e.target.value } })) })), /* @__PURE__ */ React.createElement(F, { t, label: "Rango de canales" }, /* @__PURE__ */ React.createElement(Inp, { t, value: rider.dmx.range, onChange: (e) => setRider((r) => ({ ...r, dmx: { ...r.dmx, range: e.target.value } })) })), /* @__PURE__ */ React.createElement(F, { t, label: "Tipo de se\xF1al" }, /* @__PURE__ */ React.createElement(Inp, { t, value: rider.dmx.signal, onChange: (e) => setRider((r) => ({ ...r, dmx: { ...r.dmx, signal: e.target.value } })) }))), /* @__PURE__ */ React.createElement(F, { t, label: "Notas de patcheo" }, /* @__PURE__ */ React.createElement(Txa, { t, rows: 3, value: rider.dmx.patch, onChange: (e) => setRider((r) => ({ ...r, dmx: { ...r.dmx, patch: e.target.value } })) }))));
+}
+function OutputsModule({ t, outputs, setOutputs }) {
+  const up = (i, patch) => setOutputs((os) => os.map((o, j) => j === i ? { ...o, ...patch } : o));
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    SectionHead,
+    {
+      t,
+      title: "Salidas MPC Live III",
+      desc: "Nombra las 6 salidas. Este m\xF3dulo alimenta autom\xE1ticamente el bloque de salidas del Rider T\xE9cnico.",
+      right: /* @__PURE__ */ React.createElement(ConfirmBtn, { t, onConfirm: () => setOutputs(seedOutputs()), label: "Restablecer salidas" })
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-2" }, outputs.map((o, i) => /* @__PURE__ */ React.createElement("div", { key: i, className: "rounded-lg p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-end", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("div", { className: "alt-display text-xl font-bold md:col-span-1", style: { color: t.accent } }, "OUT ", i + 1), /* @__PURE__ */ React.createElement(F, { t, label: "Nombre de la salida", className: "md:col-span-4" }, /* @__PURE__ */ React.createElement(Inp, { t, value: o.name, onChange: (e) => up(i, { name: e.target.value }), placeholder: "ej. Voz David, Sub, Click\u2026" })), /* @__PURE__ */ React.createElement(F, { t, label: "Destino", className: "md:col-span-4" }, /* @__PURE__ */ React.createElement(Inp, { t, value: o.dest, onChange: (e) => up(i, { dest: e.target.value }), placeholder: "ej. Mesa FOH canal 3, in-ears\u2026" })), /* @__PURE__ */ React.createElement(F, { t, label: "Tipo de se\xF1al", className: "md:col-span-3" }, /* @__PURE__ */ React.createElement(Sel, { t, value: o.signal, onChange: (e) => up(i, { signal: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "audio" }, "Audio"), /* @__PURE__ */ React.createElement("option", { value: "click" }, "Click / metr\xF3nomo"), /* @__PURE__ */ React.createElement("option", { value: "trigger" }, "Trigger de control")))))), /* @__PURE__ */ React.createElement("p", { className: "text-sm mt-4 rounded-lg p-3", style: { background: t.accentDim, border: `1px solid ${t.accent}`, color: t.text } }, "Estos datos aparecen ya formateados en la pesta\xF1a ", /* @__PURE__ */ React.createElement("strong", null, "Rider T\xE9cnico"), " \u2014 no hace falta rellenarlos dos veces."));
+}
+function RigEditor({ t, label, cfg, onChange, withEffect, withAim }) {
+  const c = cfg || {};
+  const slider = (lab, min, max, val, key, unit) => /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "flex justify-between text-[10px]", style: { color: t.sub } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display" }, lab), /* @__PURE__ */ React.createElement("span", null, Math.round(val), unit)), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "range",
+      min,
+      max,
+      value: val,
+      onChange: (e) => onChange({ ...c, [key]: Number(e.target.value) }),
+      className: "w-full",
+      style: { accentColor: t.accent }
+    }
+  ));
+  return /* @__PURE__ */ React.createElement("div", { className: "rounded p-3", style: { background: t.panel2, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs font-bold mb-2", style: { color: t.sub } }, label), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 mb-2" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "color",
+      value: /^#[0-9a-fA-F]{6}$/.test(c.hex || "") ? c.hex : "#E62A4F",
+      onChange: (e) => onChange({ ...c, hex: e.target.value }),
+      className: "h-8 w-10 rounded cursor-pointer",
+      style: { border: `1px solid ${t.border}`, background: t.panel }
+    }
+  ), /* @__PURE__ */ React.createElement(Inp, { t, value: c.hex || "", onChange: (e) => onChange({ ...c, hex: e.target.value }), style: { background: t.panel } }), withEffect && /* @__PURE__ */ React.createElement(Sel, { t, value: c.effect || "static", onChange: (e) => onChange({ ...c, effect: e.target.value }), style: { background: t.panel } }, /* @__PURE__ */ React.createElement("option", { value: "static" }, "Est\xE1tico"), /* @__PURE__ */ React.createElement("option", { value: "pulse" }, "Pulso"), /* @__PURE__ */ React.createElement("option", { value: "chase" }, "Chase"), /* @__PURE__ */ React.createElement("option", { value: "strobe" }, "Strobe"))), slider("Intensidad", 0, 100, typeof c.intensity === "number" ? c.intensity : 0, "intensity", "%"), withAim && /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-3 gap-2 mt-2" }, slider("Pan", -90, 90, Number(c.pan) || 0, "pan", "\xB0"), slider("Tilt", 5, 80, Number(c.tilt) || 30, "tilt", "\xB0"), slider("Abanico", -35, 35, Number(c.spread) || 0, "spread", "\xB0")));
+}
+function ShowModule({ t, songs, upSong, stage }) {
+  const [idx, setIdx] = useState(0);
+  const [pos, setPos] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [source, setSource] = useState("internal");
+  const [autoAdv, setAutoAdv] = useState(true);
+  const [accessory, setAccessory] = useState(false);
+  const [midiStatus, setMidiStatus] = useState("off");
+  const posRef = useRef(0);
+  const lightingRef = useRef(defaultLightState());
+  const song = songs[Math.min(idx, Math.max(0, songs.length - 1))];
+  const dur = (s) => Math.max(5, Number(s && s.timeline && s.timeline.duration) || 180);
+  const seek = (p) => {
+    const d2 = dur(song);
+    posRef.current = Math.max(0, Math.min(d2, p));
+    setPos(posRef.current);
+  };
+  const jump = (i, keepPlaying) => {
+    if (i < 0) return;
+    if (i >= songs.length) {
+      setPlaying(false);
+      return;
+    }
+    setIdx(i);
+    posRef.current = 0;
+    setPos(0);
+    if (typeof keepPlaying === "boolean") setPlaying(keepPlaying);
+  };
+  useEffect(() => {
+    lightingRef.current = lightingAt(song && song.timeline, posRef.current);
+  });
+  useEffect(() => {
+    if (!playing || source !== "internal") return;
+    let last = performance.now();
+    const id = setInterval(() => {
+      const now = performance.now();
+      posRef.current += (now - last) / 1e3;
+      last = now;
+      const d2 = dur(song);
+      if (posRef.current >= d2) {
+        if (autoAdv && idx < songs.length - 1) {
+          jump(idx + 1, true);
+          return;
+        }
+        posRef.current = d2;
+        setPlaying(false);
+      }
+      setPos(posRef.current);
+    }, 80);
+    return () => clearInterval(id);
+  }, [playing, source, idx, autoAdv, songs]);
+  useEffect(() => {
+    if (source !== "midi") {
+      setMidiStatus("off");
+      return;
+    }
+    if (!navigator.requestMIDIAccess) {
+      setMidiStatus("unsupported");
+      return;
+    }
+    let access = null, cancelled = false, tick = 0;
+    const mtc = new Array(8).fill(0);
+    const onMsg = (e) => {
+      const st = e.data[0], d1 = e.data[1];
+      if (st === 248) {
+        const bpm2 = parseInt(song && song.bpm, 10) || 120;
+        posRef.current = Math.min(dur(song), posRef.current + 60 / bpm2 / 24);
+        if (++tick % 6 === 0) setPos(posRef.current);
+      } else if (st === 250) {
+        posRef.current = 0;
+        setPos(0);
+        setPlaying(true);
+      } else if (st === 251) setPlaying(true);
+      else if (st === 252) setPlaying(false);
+      else if ((st & 240) === 192) jump(Math.min(songs.length - 1, d1), true);
+      else if (st === 241) {
+        const piece = d1 >> 4;
+        mtc[piece] = d1 & 15;
+        if (piece === 7) {
+          const fps = [24, 25, 29.97, 30][mtc[7] >> 1 & 3];
+          const sec = ((mtc[7] & 1) << 4 | mtc[6]) * 3600 + (mtc[5] << 4 | mtc[4]) * 60 + (mtc[3] << 4 | mtc[2]) + (mtc[1] << 4 | mtc[0]) / fps;
+          posRef.current = Math.min(dur(song), sec);
+          setPos(posRef.current);
+        }
+      }
+    };
+    navigator.requestMIDIAccess({ sysex: false }).then((a) => {
+      if (cancelled) return;
+      access = a;
+      setMidiStatus("listening");
+      const attach = () => a.inputs.forEach((inp) => {
+        inp.onmidimessage = onMsg;
+      });
+      a.onstatechange = attach;
+      attach();
+    }).catch(() => setMidiStatus("denied"));
+    return () => {
+      cancelled = true;
+      if (access) access.inputs.forEach((i) => {
+        i.onmidimessage = null;
+      });
+    };
+  }, [source, idx, songs]);
+  if (!song) return /* @__PURE__ */ React.createElement(SectionHead, { t, title: "Directo", desc: "A\xF1ade temas en el Set List para empezar." });
+  const d = dur(song);
+  const tl = { ...emptyTimeline(), ...song.timeline || {} };
+  const totalDur = songs.reduce((a, s) => a + dur(s), 0);
+  const elapsedBefore = songs.slice(0, idx).reduce((a, s) => a + dur(s), 0);
+  const secs = [...tl.sections || []].sort((a, b) => a.start - b.start);
+  const secNow = secs.find((s) => pos >= s.start && pos < s.end) || null;
+  const secNext = secs.find((s) => s.start > pos) || null;
+  const Lnow = lightingAt(tl, pos);
+  const nextCue = [...tl.cues || []].sort((a, b) => a.time - b.time).find((c) => c.time > pos + 0.05);
+  const bpm = parseInt(song.bpm, 10) || 100;
+  const barSec = 60 / bpm * (Number(tl.beatsPerBar) || 4);
+  const barNum = Math.floor(pos / barSec) + 1;
+  const midiMsg = {
+    off: "",
+    listening: "MIDI activo \xB7 escuchando Clock / PC / MTC",
+    unsupported: "Web MIDI no disponible en este entorno \u2014 usa el reloj interno",
+    denied: "Permiso MIDI denegado por el navegador"
+  }[midiStatus];
+  const Transport = ({ big }) => /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Anterior / reiniciar", onClick: () => posRef.current > 3 ? seek(0) : jump(idx - 1) }, /* @__PURE__ */ React.createElement(SkipBack, { size: big ? 20 : 16 })), /* @__PURE__ */ React.createElement("button", { onClick: () => setPlaying((p) => !p), className: "rounded-full p-3 transition-opacity hover:opacity-85", style: { background: t.accent, color: "#fff" } }, playing ? /* @__PURE__ */ React.createElement(Pause, { size: big ? 22 : 18 }) : /* @__PURE__ */ React.createElement(Play, { size: big ? 22 : 18 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Stop", onClick: () => {
+    setPlaying(false);
+    seek(0);
+  } }, /* @__PURE__ */ React.createElement(Square, { size: big ? 18 : 14 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Siguiente tema", onClick: () => jump(idx + 1) }, /* @__PURE__ */ React.createElement(SkipForward, { size: big ? 20 : 16 })));
+  const Swatch = ({ label, cfg, effect }) => /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 rounded px-2 py-1.5", style: { background: t.panel2, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("span", { className: "w-5 h-5 rounded", style: { background: cfg.hex, opacity: Math.max(0.18, (cfg.intensity || 0) / 100), boxShadow: `0 0 10px ${cfg.hex}` } }), /* @__PURE__ */ React.createElement("div", { className: "leading-tight" }, /* @__PURE__ */ React.createElement("div", { className: "alt-display text-[10px]", style: { color: t.sub } }, label), /* @__PURE__ */ React.createElement("div", { className: "text-xs", style: { color: t.text } }, Math.round(cfg.intensity || 0), "%", effect ? " \xB7 " + (EFFECT_LABELS[effect] || effect) : "")));
+  const ProgressBar = ({ h = 8 }) => /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "rounded cursor-pointer w-full",
+      style: { background: t.panel2, height: h },
+      onClick: (e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        seek((e.clientX - r.left) / r.width * d);
+      }
+    },
+    /* @__PURE__ */ React.createElement("div", { className: "rounded", style: { width: `${Math.min(100, pos / d * 100)}%`, height: h, background: t.accent } })
+  );
+  const SectionStrip = ({ h = 12 }) => /* @__PURE__ */ React.createElement("div", { className: "flex rounded overflow-hidden w-full", style: { height: h, background: t.panel2 } }, secs.map((s) => /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      key: s.id,
+      title: s.name,
+      style: { width: `${(s.end - s.start) / d * 100}%`, background: s.color, opacity: secNow && secNow.id === s.id ? 1 : 0.3 }
+    }
+  )));
+  const InfoBlock = ({ label, children }) => /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-[10px] mb-1", style: { color: t.sub } }, label), children);
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    SectionHead,
+    {
+      t,
+      title: "Directo",
+      desc: "Flujo completo del concierto en tiempo real. Sigue el timecode y lanza la pantalla accesoria.",
+      right: /* @__PURE__ */ React.createElement(Btn, { t, primary: true, onClick: () => setAccessory(true) }, /* @__PURE__ */ React.createElement(Monitor, { size: 14 }), " Pantalla accesoria")
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 mb-4 flex flex-wrap items-center gap-4", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement(Transport, null), /* @__PURE__ */ React.createElement("div", { className: "leading-none" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-3xl font-bold", style: { color: t.text } }, fmtTime(pos)), /* @__PURE__ */ React.createElement("span", { className: "alt-display text-lg", style: { color: t.sub } }, " / ", fmtTime(d)), /* @__PURE__ */ React.createElement("div", { className: "text-xs mt-1", style: { color: t.sub } }, "Comp\xE1s ", barNum, " \xB7 Set ", fmtTime(elapsedBefore + pos), " / ", fmtTime(totalDur))), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 ml-auto flex-wrap" }, /* @__PURE__ */ React.createElement(Sel, { t, value: source, onChange: (e) => setSource(e.target.value), className: "max-w-[180px]" }, /* @__PURE__ */ React.createElement("option", { value: "internal" }, "Reloj interno"), /* @__PURE__ */ React.createElement("option", { value: "midi" }, "MIDI (MPC Live III)")), source === "midi" && /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      className: "inline-flex items-center gap-1.5 text-xs rounded-full px-2.5 py-1",
+      style: { border: `1px solid ${midiStatus === "listening" ? t.ok : t.border}`, color: midiStatus === "listening" ? t.ok : t.sub }
+    },
+    /* @__PURE__ */ React.createElement(Radio, { size: 12 }),
+    " ",
+    midiMsg
+  ), /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: () => setAutoAdv((a) => !a),
+      className: "alt-display rounded px-2.5 py-1 text-xs font-bold",
+      style: autoAdv ? { background: t.accentDim, color: t.accent, border: `1px solid ${t.accent}` } : { background: "transparent", color: t.sub, border: `1px solid ${t.border}` }
+    },
+    "Auto-avance ",
+    autoAdv ? "ON" : "OFF"
+  )), /* @__PURE__ */ React.createElement("div", { className: "w-full flex flex-col gap-1.5" }, /* @__PURE__ */ React.createElement(ProgressBar, null), secs.length > 0 && /* @__PURE__ */ React.createElement(SectionStrip, { h: 8 }))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 lg:grid-cols-5 gap-4" }, /* @__PURE__ */ React.createElement("div", { className: "lg:col-span-2 flex flex-col gap-2" }, songs.map((s, i) => {
+    const dd = dur(s);
+    const prog = i < idx ? 1 : i > idx ? 0 : pos / d;
+    const current = i === idx;
+    return /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        key: s.id,
+        onClick: () => jump(i, false),
+        className: "rounded-lg p-3 cursor-pointer",
+        style: current ? { background: t.accentDim, border: `1px solid ${t.accent}` } : { background: t.panel, border: `1px solid ${t.border}`, opacity: i < idx ? 0.6 : 1 }
+      },
+      /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-xl font-bold w-7 text-center", style: { color: current ? t.accent : t.sub } }, i + 1), /* @__PURE__ */ React.createElement("span", { className: "font-semibold flex-1 truncate", style: { color: t.text } }, s.title), /* @__PURE__ */ React.createElement(TypeBadge, { type: s.type }), /* @__PURE__ */ React.createElement(
+        Inp,
+        {
+          t,
+          value: s.timeline && s.timeline.duration ? s.timeline.duration : 180,
+          onClick: (e) => e.stopPropagation(),
+          inputMode: "numeric",
+          onChange: (e) => upSong(s.id, "timeline", { duration: Math.max(5, parseInt(e.target.value, 10) || 0) }),
+          className: "w-16 text-right text-xs",
+          title: "Duraci\xF3n en segundos"
+        }
+      ), /* @__PURE__ */ React.createElement("span", { className: "text-xs w-10", style: { color: t.sub } }, fmtTime(dd))),
+      /* @__PURE__ */ React.createElement("div", { className: "mt-2 rounded", style: { background: t.panel2, height: 4 } }, /* @__PURE__ */ React.createElement("div", { className: "rounded", style: { width: `${prog * 100}%`, height: 4, background: current ? t.accent : t.sub, transition: "width .2s linear" } }))
+    );
+  })), /* @__PURE__ */ React.createElement("div", { className: "lg:col-span-3 flex flex-col gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-3" }, /* @__PURE__ */ React.createElement(InfoBlock, { label: "Secci\xF3n actual" }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-2xl font-bold", style: { color: secNow ? secNow.color : t.sub } }, secNow ? secNow.name : "\u2014"), secNext && /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-1", style: { color: t.sub } }, "\u2192 ", secNext.name, " en ", fmtTime(Math.max(0, secNext.start - pos)))), /* @__PURE__ */ React.createElement(InfoBlock, { label: "Pr\xF3ximo cue de luz" }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-2xl font-bold", style: { color: t.text } }, nextCue ? fmtTime(nextCue.time) : "\u2014"), nextCue && /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-1", style: { color: t.sub } }, "en ", fmtTime(Math.max(0, nextCue.time - pos)), " \xB7 marcos ", nextCue.state && nextCue.state.marcos ? nextCue.state.marcos.hex : ""))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap gap-2" }, /* @__PURE__ */ React.createElement(Swatch, { label: "Marcos LED", cfg: Lnow.marcos, effect: Lnow.marcos.effect }), /* @__PURE__ */ React.createElement(Swatch, { label: "Frontales", cfg: Lnow.front, effect: Lnow.front.effect }), /* @__PURE__ */ React.createElement(Swatch, { label: "Traseros", cfg: Lnow.back, effect: Lnow.back.effect }), /* @__PURE__ */ React.createElement(Swatch, { label: "Pantalla", cfg: Lnow.screen })), (song.lyrics.scenes || song.lyrics.projection) && /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3" }, song.lyrics.scenes && /* @__PURE__ */ React.createElement(InfoBlock, { label: "Cambios de escena" }, /* @__PURE__ */ React.createElement("p", { className: "text-sm whitespace-pre-wrap", style: { color: t.text } }, song.lyrics.scenes)), song.lyrics.projection && /* @__PURE__ */ React.createElement(InfoBlock, { label: "Proyecci\xF3n en pantalla" }, /* @__PURE__ */ React.createElement("p", { className: "text-sm whitespace-pre-wrap", style: { color: t.text } }, song.lyrics.projection))), !accessory && /* @__PURE__ */ React.createElement(Stage3D, { t, elements: stage.elements, lightingRef, beams: true, height: 320, screenText: song.lyrics.projection, screenMedia: song.lyrics.media }))), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3 mt-4 text-sm", style: { background: t.accentDim, border: `1px solid ${t.accent}`, color: t.text } }, /* @__PURE__ */ React.createElement("strong", null, "Sincron\xEDa con la MPC Live III:"), " s\xED \u2014 por MIDI la MPC env\xEDa Clock (tempo), Start/Stop, Program Change (salta al tema, igual que el rider: PC 1 = tema 1) y Time Code MTC (posici\xF3n exacta). Dentro de Claude este visor funciona con el reloj interno porque el entorno no da acceso Web MIDI; para sincron\xEDa real, abre la app exportada en Chrome/Edge con la MPC conectada por USB y elige la fuente \xABMIDI (MPC Live III)\xBB. Mant\xE9n esta pesta\xF1a abierta durante el show: al cambiar de pesta\xF1a el reloj se detiene."), accessory && /* @__PURE__ */ React.createElement("div", { className: "fixed inset-0 z-50 overflow-y-auto", style: { background: t.bg } }, /* @__PURE__ */ React.createElement("div", { className: "px-5 py-3 flex flex-wrap items-center gap-4", style: { borderBottom: `1px solid ${t.border}`, background: t.bg } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-2xl font-bold", style: { color: t.text } }, "ALTILLO", /* @__PURE__ */ React.createElement("span", { style: { color: t.accent } }, ".")), /* @__PURE__ */ React.createElement("span", { className: "alt-script text-lg", style: { color: t.accent } }, "en directo"), /* @__PURE__ */ React.createElement(Transport, { big: true }), /* @__PURE__ */ React.createElement("span", { className: "alt-display text-3xl font-bold ml-auto", style: { color: t.text } }, fmtTime(pos), /* @__PURE__ */ React.createElement("span", { style: { color: t.sub } }, " / ", fmtTime(d))), /* @__PURE__ */ React.createElement("button", { onClick: () => setAccessory(false), className: "rounded p-2", style: { border: `1px solid ${t.border}`, color: t.text } }, /* @__PURE__ */ React.createElement(X, { size: 18 }))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 lg:grid-cols-5 gap-5 p-5" }, /* @__PURE__ */ React.createElement("div", { className: "lg:col-span-2 flex flex-col gap-4" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-sm", style: { color: t.sub } }, "Tema ", idx + 1, " de ", songs.length, " \xB7 Comp\xE1s ", barNum, " \xB7 ", bpm, " BPM"), /* @__PURE__ */ React.createElement("h2", { className: "alt-display text-4xl md:text-5xl font-bold leading-tight", style: { color: t.text } }, song.title)), /* @__PURE__ */ React.createElement(ProgressBar, { h: 12 }), secs.length > 0 && /* @__PURE__ */ React.createElement(SectionStrip, { h: 14 }), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-3" }, /* @__PURE__ */ React.createElement(InfoBlock, { label: "Secci\xF3n actual" }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-3xl font-bold", style: { color: secNow ? secNow.color : t.sub } }, secNow ? secNow.name : "\u2014")), /* @__PURE__ */ React.createElement(InfoBlock, { label: "Siguiente" }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-2xl font-bold", style: { color: t.text } }, secNext ? secNext.name : songs[idx + 1] ? songs[idx + 1].title : "Fin del set"), secNext && /* @__PURE__ */ React.createElement("p", { className: "text-xs", style: { color: t.sub } }, "en ", fmtTime(Math.max(0, secNext.start - pos))))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap gap-2" }, /* @__PURE__ */ React.createElement(Swatch, { label: "Marcos LED", cfg: Lnow.marcos, effect: Lnow.marcos.effect }), /* @__PURE__ */ React.createElement(Swatch, { label: "Frontales", cfg: Lnow.front, effect: Lnow.front.effect }), /* @__PURE__ */ React.createElement(Swatch, { label: "Traseros", cfg: Lnow.back, effect: Lnow.back.effect }), /* @__PURE__ */ React.createElement(Swatch, { label: "Pantalla", cfg: Lnow.screen })), song.lyrics.projection && /* @__PURE__ */ React.createElement(InfoBlock, { label: "Proyecci\xF3n" }, /* @__PURE__ */ React.createElement("p", { className: "text-base", style: { color: t.text } }, song.lyrics.projection)), song.lyrics.scenes && /* @__PURE__ */ React.createElement(InfoBlock, { label: "Cambios de escena" }, /* @__PURE__ */ React.createElement("p", { className: "text-base", style: { color: t.text } }, song.lyrics.scenes)), songs[idx + 1] && /* @__PURE__ */ React.createElement("p", { className: "text-sm", style: { color: t.sub } }, "Despu\xE9s: ", /* @__PURE__ */ React.createElement("span", { className: "font-semibold", style: { color: t.text } }, idx + 2, " \xB7 ", songs[idx + 1].title))), /* @__PURE__ */ React.createElement("div", { className: "lg:col-span-3" }, /* @__PURE__ */ React.createElement(Stage3D, { t, elements: stage.elements, lightingRef, beams: true, height: 560, screenText: song.lyrics.projection, screenMedia: song.lyrics.media })))));
+}
+function TimelineModule({ t, songs, upSong, stage }) {
+  const [selId, setSelId] = useState(songs[0] ? songs[0].id : null);
+  useEffect(() => {
+    if (!songs.find((s) => s.id === selId) && songs[0]) setSelId(songs[0].id);
+  }, [songs, selId]);
+  const song = songs.find((s) => s.id === selId) || songs[0];
+  const [pps, setPps] = useState(26);
+  const [snap, setSnap] = useState(true);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [selSec, setSelSec] = useState(null);
+  const [selCue, setSelCue] = useState(null);
+  const [genBars, setGenBars] = useState("8");
+  const [draft, setDraft] = useState(null);
+  const [audioLoaded, setAudioLoaded] = useState(false);
+  const [fichaOpen, setFichaOpen] = useState(false);
+  const posRef = useRef(0);
+  const audioRef = useRef(null);
+  const peaksRef = useRef(null);
+  const waveRef = useRef(null);
+  const scrollRef = useRef(null);
+  const playheadRef = useRef(null);
+  const dragCueRef = useRef(null);
+  const scrubRef = useRef(false);
+  const lightingRef = useRef(defaultLightState());
+  const tl = song ? { ...emptyTimeline(), ...song.timeline || {} } : emptyTimeline();
+  const tlRef = useRef(tl);
+  tlRef.current = tl;
+  const upTl = (patch) => song && upSong(song.id, "timeline", patch);
+  const bpm = parseInt(song && song.bpm, 10) || 100;
+  const beatSec = 60 / bpm;
+  const barSec = beatSec * (Number(tl.beatsPerBar) || 4);
+  const dur = Math.max(10, Number(tl.duration) || 180);
+  const W = Math.round(dur * pps);
+  const snapT = (x) => snap ? Math.max(0, Math.round(x / beatSec) * beatSec) : x;
+  const xToTime = (clientX) => {
+    const sc = scrollRef.current;
+    if (!sc) return 0;
+    const r = sc.getBoundingClientRect();
+    return Math.max(0, Math.min(dur, (clientX - r.left + sc.scrollLeft) / pps));
+  };
+  const setPlayhead = (p) => {
+    posRef.current = p;
+    if (playheadRef.current) playheadRef.current.style.left = p * pps + "px";
+    lightingRef.current = lightingAt(tlRef.current, p);
+  };
+  const seek = (p) => {
+    p = Math.max(0, Math.min(dur, p));
+    setPlayhead(p);
+    setPos(p);
+    const a = audioRef.current;
+    if (a && audioLoaded) {
+      try {
+        a.currentTime = p;
+      } catch (err) {
+      }
+    }
+  };
+  useEffect(() => {
+    setPlaying(false);
+    peaksRef.current = null;
+    setAudioLoaded(false);
+    const a = audioRef.current;
+    if (a) {
+      a.pause();
+      a.removeAttribute("src");
+    }
+    posRef.current = 0;
+    setPos(0);
+    setSelCue(null);
+    setSelSec(null);
+  }, [selId]);
+  useEffect(() => {
+    lightingRef.current = lightingAt(tlRef.current, posRef.current);
+    if (playheadRef.current) playheadRef.current.style.left = posRef.current * pps + "px";
+  });
+  useEffect(() => {
+    const c = waveRef.current;
+    if (!c) return;
+    c.width = W;
+    c.height = 64;
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, W, 64);
+    const pk = peaksRef.current;
+    if (!pk) {
+      g.fillStyle = t.sub;
+      g.font = "12px sans-serif";
+      g.fillText("Sin audio \u2014 pulsa \xABCargar audio\xBB para ver la forma de onda (el archivo no se guarda entre sesiones)", 8, 36);
+      return;
+    }
+    g.fillStyle = t.dark ? "rgba(122,163,204,0.8)" : "rgba(63,110,158,0.7)";
+    for (let x = 0; x < W; x++) {
+      const i = Math.floor(x / pps / pk.step);
+      const v = pk.peaks[i] || 0;
+      const bh = Math.max(1, v * 60);
+      g.fillRect(x, (64 - bh) / 2, 1, bh);
+    }
+  }, [W, pps, t.dark, selId, audioLoaded, dur]);
+  useEffect(() => {
+    if (!playing) return;
+    const a = audioRef.current;
+    const useAudio = audioLoaded && a;
+    if (useAudio) {
+      try {
+        a.currentTime = posRef.current;
+      } catch (err) {
+      }
+      a.play().catch(() => {
+      });
+    }
+    let last = performance.now(), ui = 0, raf;
+    const loop = (now) => {
+      let p = useAudio ? a.currentTime : posRef.current + (now - last) / 1e3;
+      last = now;
+      if (p >= dur) {
+        p = dur;
+        setPlaying(false);
+        if (useAudio) a.pause();
+      }
+      setPlayhead(p);
+      if (now - ui > 180) {
+        setPos(p);
+        ui = now;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (useAudio) a.pause();
+    };
+  }, [playing, audioLoaded, dur, pps, selId]);
+  const onAudioFile = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file || !song) return;
+    try {
+      const a = audioRef.current;
+      a.src = URL.createObjectURL(file);
+      const buf = await file.arrayBuffer();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC();
+      const ab = await ctx.decodeAudioData(buf);
+      const ch = ab.getChannelData(0);
+      const step = 0.05;
+      const bucket = Math.max(1, Math.floor(ab.sampleRate * step));
+      const n = Math.ceil(ch.length / bucket);
+      const peaks = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        let m = 0;
+        const s0 = i * bucket, s1 = Math.min(ch.length, s0 + bucket);
+        for (let j = s0; j < s1; j += 24) {
+          const v = Math.abs(ch[j]);
+          if (v > m) m = v;
+        }
+        peaks[i] = m;
+      }
+      peaksRef.current = { peaks, step };
+      ctx.close();
+      upTl({ duration: Math.ceil(ab.duration), audioName: file.name });
+      setAudioLoaded(true);
+      seek(0);
+    } catch (err) {
+      console.error("No se pudo decodificar el audio", err);
+    }
+  };
+  if (!song) return /* @__PURE__ */ React.createElement(SectionHead, { t, title: "Timeline de luces", desc: "A\xF1ade temas en el Set List para empezar." });
+  const sections = [...tl.sections].sort((a, b) => a.start - b.start);
+  const cues = [...tl.cues].sort((a, b) => a.time - b.time);
+  const secSel = sections.find((s) => s.id === selSec) || null;
+  const cueSel = cues.find((c) => c.id === selCue) || null;
+  const cs = cueSel ? normLightState(cueSel.state) : null;
+  const barNum = Math.floor(pos / barSec) + 1;
+  const beatNum = Math.floor(pos % barSec / beatSec) + 1;
+  const addCueAt = (t0) => {
+    const state = JSON.parse(JSON.stringify(lightingAt(tl, t0)));
+    if (!tl.cues.length && song.dmx && song.dmx.hex) state.marcos.hex = song.dmx.hex;
+    const c = { id: uid(), time: Math.round(t0 * 100) / 100, state };
+    upTl({ cues: [...tl.cues, c] });
+    setSelCue(c.id);
+    setSelSec(null);
+  };
+  const upCue = (id, fn) => upTl({ cues: tl.cues.map((c) => c.id === id ? fn(c) : c) });
+  const upSec = (id, patch) => upTl({ sections: tl.sections.map((s) => s.id === id ? { ...s, ...patch } : s) });
+  const generate = () => {
+    const n = Math.max(1, parseInt(genBars, 10) || 8);
+    const span = barSec * n;
+    const arr = [];
+    let i = 0;
+    for (let s0 = 0; s0 < dur - 0.01; s0 += span) {
+      i++;
+      arr.push({
+        id: uid(),
+        name: "Secci\xF3n " + i,
+        start: Math.round(s0 * 100) / 100,
+        end: Math.round(Math.min(dur, s0 + span) * 100) / 100,
+        color: SECTION_COLORS[(i - 1) % SECTION_COLORS.length]
+      });
+    }
+    upTl({ sections: arr });
+    setSelSec(null);
+  };
+  const barLines = [];
+  for (let b = 0; b * barSec <= dur; b++) barLines.push(b);
+  const showBeats = beatSec * pps > 16;
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(
+    SectionHead,
+    {
+      t,
+      title: "Timeline de luces",
+      desc: "M\xE1ster de iluminaci\xF3n: compases, secciones y cues con color, intensidad y movimiento (pan/tilt) de los focos. Incluye la ficha DMX del tema.",
+      right: /* @__PURE__ */ React.createElement(ConfirmBtn, { t, onConfirm: () => {
+        upTl({ sections: [], cues: [] });
+        setSelCue(null);
+        setSelSec(null);
+      }, label: "Vaciar timeline" })
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "flex gap-1.5 overflow-x-auto pb-2 mb-3" }, songs.map((s, i) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: s.id,
+      onClick: () => setSelId(s.id),
+      className: "flex items-center gap-2 rounded px-3 py-1.5 text-sm whitespace-nowrap",
+      style: s.id === song.id ? { background: t.accentDim, border: `1px solid ${t.accent}`, color: t.text } : { background: t.panel, border: `1px solid ${t.border}`, color: t.sub }
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "alt-display font-bold", style: { color: s.id === song.id ? t.accent : t.sub } }, i + 1),
+    s.title
+  ))), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg mb-3 overflow-hidden", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("button", { onClick: () => setFichaOpen((o) => !o), className: "w-full flex items-center gap-2 px-4 py-2.5 text-left" }, /* @__PURE__ */ React.createElement(Zap, { size: 15, style: { color: t.accent } }), /* @__PURE__ */ React.createElement("span", { className: "alt-display text-sm font-bold flex-1", style: { color: t.text } }, "Ficha t\xE9cnica del tema \xB7 DMX marcos, luces y notas"), /* @__PURE__ */ React.createElement(ChevronDown, { size: 16, style: { color: t.sub, transform: fichaOpen ? "rotate(180deg)" : "none", transition: "transform .15s" } })), fichaOpen && /* @__PURE__ */ React.createElement("div", { className: "px-4 pb-4" }, /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 md:grid-cols-4 gap-3" }, /* @__PURE__ */ React.createElement(F, { t, label: "Canal(es) DMX" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.dmx.channels, onChange: (e) => upSong(song.id, "dmx", { channels: e.target.value }), placeholder: "ej. 1-9" })), /* @__PURE__ */ React.createElement(F, { t, label: "Universo" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.dmx.universe, onChange: (e) => upSong(song.id, "dmx", { universe: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Escena / chase (rider PC)" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.dmx.scene, onChange: (e) => upSong(song.id, "dmx", { scene: e.target.value }), placeholder: "CHASE_\u2026" })), /* @__PURE__ */ React.createElement(F, { t, label: "Trigger" }, /* @__PURE__ */ React.createElement(Sel, { t, value: song.dmx.trigger, onChange: (e) => upSong(song.id, "dmx", { trigger: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "auto" }, "Auto (ESP32 / MIDI)"), /* @__PURE__ */ React.createElement("option", { value: "manual" }, "Manual"))), /* @__PURE__ */ React.createElement(F, { t, label: "Tipo de luces", className: "col-span-2" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.lights.fixtures, onChange: (e) => upSong(song.id, "lights", { fixtures: e.target.value }), placeholder: "frontales, contras, PAR\u2026" })), /* @__PURE__ */ React.createElement(F, { t, label: "Intensidad general" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.lights.intensity, onChange: (e) => upSong(song.id, "lights", { intensity: e.target.value }), placeholder: "70%" })), /* @__PURE__ */ React.createElement(F, { t, label: "Temperatura / color" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.lights.temp, onChange: (e) => upSong(song.id, "lights", { temp: e.target.value }), placeholder: "3200K / carmes\xED" })), /* @__PURE__ */ React.createElement(F, { t, label: "Nota DMX", className: "col-span-2" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.dmx.note, onChange: (e) => upSong(song.id, "dmx", { note: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Momentos de cambio (referencia)", className: "col-span-2" }, /* @__PURE__ */ React.createElement(Txa, { t, rows: 2, value: song.lights.moments, onChange: (e) => upSong(song.id, "lights", { moments: e.target.value }) }))), /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-3", style: { color: t.sub, lineHeight: 1.5 } }, HELP_MIDI_DMX))), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3 mb-3 flex flex-wrap items-center gap-3", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("button", { onClick: () => setPlaying((p) => !p), className: "rounded-full p-2.5", style: { background: t.accent, color: "#fff" } }, playing ? /* @__PURE__ */ React.createElement(Pause, { size: 17 }) : /* @__PURE__ */ React.createElement(Play, { size: 17 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Stop", onClick: () => {
+    setPlaying(false);
+    seek(0);
+  } }, /* @__PURE__ */ React.createElement(Square, { size: 14 })), /* @__PURE__ */ React.createElement("span", { className: "alt-display text-xl font-bold", style: { color: t.text } }, fmtTime(pos), /* @__PURE__ */ React.createElement("span", { style: { color: t.sub } }, " / ", fmtTime(dur)), /* @__PURE__ */ React.createElement("span", { className: "text-sm ml-2", style: { color: t.accent } }, "C", barNum, "\xB7", beatNum)), /* @__PURE__ */ React.createElement(F, { t, label: "Duraci\xF3n (s)", className: "w-20" }, /* @__PURE__ */ React.createElement(Inp, { t, value: tl.duration, inputMode: "numeric", onChange: (e) => upTl({ duration: Math.max(10, parseInt(e.target.value, 10) || 0) }) })), /* @__PURE__ */ React.createElement(F, { t, label: "BPM", className: "w-16" }, /* @__PURE__ */ React.createElement(Inp, { t, value: song.bpm, inputMode: "numeric", onChange: (e) => upSong(song.id, null, { bpm: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Comp\xE1s", className: "w-20" }, /* @__PURE__ */ React.createElement(Sel, { t, value: String(tl.beatsPerBar), onChange: (e) => upTl({ beatsPerBar: Number(e.target.value) }) }, /* @__PURE__ */ React.createElement("option", { value: "2" }, "2/4"), /* @__PURE__ */ React.createElement("option", { value: "3" }, "3/4"), /* @__PURE__ */ React.createElement("option", { value: "4" }, "4/4"), /* @__PURE__ */ React.createElement("option", { value: "6" }, "6/8"))), /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: () => setSnap((v) => !v),
+      className: "alt-display rounded px-2.5 py-1.5 text-xs font-bold self-end",
+      style: snap ? { background: t.accentDim, color: t.accent, border: `1px solid ${t.accent}` } : { background: "transparent", color: t.sub, border: `1px solid ${t.border}` }
+    },
+    "Im\xE1n al beat ",
+    snap ? "ON" : "OFF"
+  ), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-1 self-end" }, /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Alejar", onClick: () => setPps((p) => Math.max(8, p - 6)) }, /* @__PURE__ */ React.createElement(ZoomOut, { size: 15 })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Acercar", onClick: () => setPps((p) => Math.min(120, p + 6)) }, /* @__PURE__ */ React.createElement(ZoomIn, { size: 15 }))), /* @__PURE__ */ React.createElement(
+    "label",
+    {
+      className: "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-sm cursor-pointer self-end",
+      style: { border: `1px solid ${t.border}`, color: t.text }
+    },
+    /* @__PURE__ */ React.createElement(Upload, { size: 14 }),
+    " Cargar audio",
+    /* @__PURE__ */ React.createElement("input", { type: "file", accept: "audio/*", className: "hidden", onChange: onAudioFile })
+  ), tl.audioName && /* @__PURE__ */ React.createElement("span", { className: "text-xs self-end pb-1.5", style: { color: audioLoaded ? t.ok : t.sub } }, tl.audioName, !audioLoaded && " \xB7 vuelve a cargarlo (no se guarda entre sesiones)"), /* @__PURE__ */ React.createElement("audio", { ref: audioRef, className: "hidden" })), /* @__PURE__ */ React.createElement("div", { ref: scrollRef, className: "overflow-x-auto rounded-lg", style: { border: `1px solid ${t.border}`, background: t.dark ? "#0d1218" : "#e6ebf1" } }, /* @__PURE__ */ React.createElement("div", { className: "relative", style: { width: W, minWidth: "100%" } }, /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "relative select-none",
+      style: { height: 26, borderBottom: `1px solid ${t.border}`, cursor: "col-resize", touchAction: "none" },
+      onPointerDown: (e) => {
+        scrubRef.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        seek(snapT(xToTime(e.clientX)));
+      },
+      onPointerMove: (e) => {
+        if (scrubRef.current) seek(snapT(xToTime(e.clientX)));
+      },
+      onPointerUp: () => {
+        scrubRef.current = false;
+      }
+    },
+    barLines.map((b) => /* @__PURE__ */ React.createElement("div", { key: b, className: "absolute top-0 bottom-0", style: { left: b * barSec * pps, borderLeft: `1px solid ${t.dark ? "#3a4a60" : "#9fb0c2"}` } }, /* @__PURE__ */ React.createElement("span", { className: "absolute top-0.5 left-1 text-[10px]", style: { color: t.sub } }, b + 1))),
+    showBeats && barLines.map((b) => Array.from({ length: (Number(tl.beatsPerBar) || 4) - 1 }, (_, k) => /* @__PURE__ */ React.createElement("div", { key: b + "-" + k, className: "absolute bottom-0", style: { left: (b * barSec + (k + 1) * beatSec) * pps, height: 8, borderLeft: `1px solid ${t.dark ? "#26303f" : "#b9c4d1"}` } })))
+  ), /* @__PURE__ */ React.createElement("canvas", { ref: waveRef, style: { display: "block", height: 64 } }), /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "relative",
+      style: { height: 38, borderTop: `1px solid ${t.border}`, touchAction: "none" },
+      onPointerDown: (e) => {
+        const t0 = snapT(xToTime(e.clientX));
+        setDraft({ a: t0, b: t0 });
+        e.currentTarget.setPointerCapture(e.pointerId);
+      },
+      onPointerMove: (e) => {
+        if (draft) {
+          const b = snapT(xToTime(e.clientX));
+          setDraft((d) => d ? { ...d, b } : d);
+        }
+      },
+      onPointerUp: () => {
+        if (draft) {
+          const s0 = Math.min(draft.a, draft.b), e0 = Math.max(draft.a, draft.b);
+          if (e0 - s0 > 0.3) {
+            const n = { id: uid(), name: "Secci\xF3n " + (tl.sections.length + 1), start: Math.round(s0 * 100) / 100, end: Math.round(e0 * 100) / 100, color: SECTION_COLORS[tl.sections.length % SECTION_COLORS.length] };
+            upTl({ sections: [...tl.sections, n] });
+            setSelSec(n.id);
+            setSelCue(null);
+          }
+        }
+        setDraft(null);
+      }
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "absolute left-2 top-1 text-[10px] pointer-events-none alt-display", style: { color: t.sub } }, "SECCIONES \xB7 arrastra para crear"),
+    sections.map((s) => /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        key: s.id,
+        onPointerDown: (e) => {
+          e.stopPropagation();
+          setSelSec(s.id);
+          setSelCue(null);
+        },
+        className: "absolute top-1 bottom-1 rounded px-1 overflow-hidden cursor-pointer",
+        style: { left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps), background: s.color + "55", border: `1px solid ${selSec === s.id ? t.dark ? "#fff" : "#1c2430" : s.color}` }
+      },
+      /* @__PURE__ */ React.createElement("span", { className: "text-[11px] font-semibold whitespace-nowrap", style: { color: t.dark ? "#fff" : "#1c2430" } }, s.name)
+    )),
+    draft && /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        className: "absolute top-1 bottom-1 rounded pointer-events-none",
+        style: { left: Math.min(draft.a, draft.b) * pps, width: Math.abs(draft.b - draft.a) * pps, background: t.accentDim, border: `1px dashed ${t.accent}` }
+      }
+    )
+  ), /* @__PURE__ */ React.createElement(
+    "div",
+    {
+      className: "relative",
+      style: { height: 36, borderTop: `1px solid ${t.border}`, touchAction: "none" },
+      onPointerDown: (e) => {
+        if (dragCueRef.current) return;
+        addCueAt(snapT(xToTime(e.clientX)));
+      },
+      onPointerMove: (e) => {
+        if (dragCueRef.current) {
+          const nt = snapT(xToTime(e.clientX));
+          upCue(dragCueRef.current, (c) => ({ ...c, time: Math.round(nt * 100) / 100 }));
+        }
+      },
+      onPointerUp: () => {
+        dragCueRef.current = null;
+      }
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "absolute left-2 top-1 text-[10px] pointer-events-none alt-display", style: { color: t.sub } }, "CUES DE LUZ \xB7 toca para a\xF1adir, arrastra para mover"),
+    cues.map((c) => /* @__PURE__ */ React.createElement(
+      "div",
+      {
+        key: c.id,
+        onPointerDown: (e) => {
+          e.stopPropagation();
+          dragCueRef.current = c.id;
+          setSelCue(c.id);
+          setSelSec(null);
+          const lane = e.currentTarget.parentElement;
+          if (lane && lane.setPointerCapture) lane.setPointerCapture(e.pointerId);
+        },
+        className: "absolute cursor-grab",
+        style: {
+          left: c.time * pps - 7,
+          top: 12,
+          width: 14,
+          height: 14,
+          transform: "rotate(45deg)",
+          borderRadius: 3,
+          background: c.state && c.state.marcos && c.state.marcos.hex || t.accent,
+          border: `2px solid ${selCue === c.id ? t.dark ? "#fff" : "#1c2430" : t.dark ? "#0d1218" : "#fff"}`
+        }
+      }
+    ))
+  ), /* @__PURE__ */ React.createElement("div", { ref: playheadRef, className: "absolute top-0 bottom-0 pointer-events-none", style: { width: 2, background: t.accent, boxShadow: `0 0 8px ${t.accent}` } }))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-2 mt-3 text-sm", style: { color: t.sub } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-xs" }, "Generador de secciones:"), /* @__PURE__ */ React.createElement("span", null, "cada"), /* @__PURE__ */ React.createElement(Inp, { t, value: genBars, inputMode: "numeric", onChange: (e) => setGenBars(e.target.value), className: "w-14 text-center" }), /* @__PURE__ */ React.createElement("span", null, "compases"), /* @__PURE__ */ React.createElement(ConfirmBtn, { t, onConfirm: generate, label: "Generar (reemplaza)" }), /* @__PURE__ */ React.createElement("span", { className: "text-xs ml-auto" }, "Las l\xEDneas verticales de la regla son los compases (", bpm, " BPM \xB7 ", tl.beatsPerBar, "/4)")), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4" }, /* @__PURE__ */ React.createElement("div", null, cueSel ? /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 flex flex-col gap-3", style: { background: t.panel, border: `1px solid ${t.accent}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-end gap-3" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-lg font-bold", style: { color: t.accent } }, "CUE"), /* @__PURE__ */ React.createElement(F, { t, label: "Tiempo (s)", className: "w-24" }, /* @__PURE__ */ React.createElement(
+    Inp,
+    {
+      t,
+      value: cueSel.time,
+      inputMode: "decimal",
+      onChange: (e) => upCue(cueSel.id, (c) => ({ ...c, time: Math.max(0, Math.min(dur, parseFloat(e.target.value) || 0)) }))
+    }
+  )), /* @__PURE__ */ React.createElement("span", { className: "text-xs pb-2", style: { color: t.sub } }, fmtTime(cueSel.time), " \xB7 comp\xE1s ", Math.floor(cueSel.time / barSec) + 1), /* @__PURE__ */ React.createElement("div", { className: "ml-auto flex items-center gap-2 pb-1" }, /* @__PURE__ */ React.createElement(Btn, { t, onClick: () => {
+    const c = { id: uid(), time: Math.min(dur, Math.round((cueSel.time + barSec) * 100) / 100), state: JSON.parse(JSON.stringify(cueSel.state)) };
+    upTl({ cues: [...tl.cues, c] });
+    setSelCue(c.id);
+  } }, /* @__PURE__ */ React.createElement(Copy, { size: 13 }), " Duplicar"), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Eliminar cue", onClick: () => {
+    upTl({ cues: tl.cues.filter((x) => x.id !== cueSel.id) });
+    setSelCue(null);
+  } }, /* @__PURE__ */ React.createElement(Trash2, { size: 15 })))), /* @__PURE__ */ React.createElement(
+    RigEditor,
+    {
+      t,
+      label: "Marcos LED",
+      withEffect: true,
+      cfg: cs.marcos,
+      onChange: (st) => upCue(cueSel.id, (c) => ({ ...c, state: { ...normLightState(c.state), marcos: st } }))
+    }
+  ), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3" }, /* @__PURE__ */ React.createElement(
+    RigEditor,
+    {
+      t,
+      label: "Frontales \xB7 4 m\xF3viles",
+      withEffect: true,
+      withAim: true,
+      cfg: cs.front,
+      onChange: (st) => upCue(cueSel.id, (c) => ({ ...c, state: { ...normLightState(c.state), front: st } }))
+    }
+  ), /* @__PURE__ */ React.createElement(
+    RigEditor,
+    {
+      t,
+      label: "Traseros \xB7 6 m\xF3viles",
+      withEffect: true,
+      withAim: true,
+      cfg: cs.back,
+      onChange: (st) => upCue(cueSel.id, (c) => ({ ...c, state: { ...normLightState(c.state), back: st } }))
+    }
+  )), /* @__PURE__ */ React.createElement(
+    RigEditor,
+    {
+      t,
+      label: "Pantalla \xB7 luz de la proyecci\xF3n",
+      cfg: cs.screen,
+      onChange: (st) => upCue(cueSel.id, (c) => ({ ...c, state: { ...normLightState(c.state), screen: st } }))
+    }
+  )) : secSel ? /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 flex flex-col gap-3", style: { background: t.panel, border: `1px solid ${secSel.color}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-end gap-3" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-lg font-bold", style: { color: secSel.color } }, "SECCI\xD3N"), /* @__PURE__ */ React.createElement(F, { t, label: "Nombre", className: "flex-1 min-w-[140px]" }, /* @__PURE__ */ React.createElement(Inp, { t, value: secSel.name, onChange: (e) => upSec(secSel.id, { name: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Color", className: "w-14" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "color",
+      value: secSel.color,
+      onChange: (e) => upSec(secSel.id, { color: e.target.value }),
+      className: "h-8 w-full rounded cursor-pointer",
+      style: { border: `1px solid ${t.border}`, background: t.panel2 }
+    }
+  )), /* @__PURE__ */ React.createElement(F, { t, label: "Inicio (s)", className: "w-20" }, /* @__PURE__ */ React.createElement(Inp, { t, value: secSel.start, inputMode: "decimal", onChange: (e) => upSec(secSel.id, { start: Math.max(0, parseFloat(e.target.value) || 0) }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Fin (s)", className: "w-20" }, /* @__PURE__ */ React.createElement(Inp, { t, value: secSel.end, inputMode: "decimal", onChange: (e) => upSec(secSel.id, { end: Math.min(dur, parseFloat(e.target.value) || 0) }) })), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Eliminar secci\xF3n", onClick: () => {
+    upTl({ sections: tl.sections.filter((x) => x.id !== secSel.id) });
+    setSelSec(null);
+  } }, /* @__PURE__ */ React.createElement(Trash2, { size: 15 })))) : /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 text-sm", style: { background: t.panel, border: `1px dashed ${t.border}`, color: t.sub } }, "Selecciona un ", /* @__PURE__ */ React.createElement("strong", { style: { color: t.text } }, "cue"), " (rombo) o una ", /* @__PURE__ */ React.createElement("strong", { style: { color: t.text } }, "secci\xF3n"), " para editarlos. Los cues se interpolan entre s\xED: el color y la intensidad se funden a lo largo del tiempo, y el efecto de los marcos (pulso, chase, strobe) se mantiene hasta el siguiente cue. La regla superior sirve para desplazar el punto de reproducci\xF3n.")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs mb-2", style: { color: t.sub } }, "Visualizador \xB7 iluminaci\xF3n en el punto de reproducci\xF3n"), /* @__PURE__ */ React.createElement(Stage3D, { t, elements: stage.elements, lightingRef, beams: true, height: 360, screenText: song.lyrics.projection, screenMedia: song.lyrics.media }))));
+}
+const TABS = [
+  { id: "set", label: "Set List", icon: Music },
+  { id: "show", label: "Directo", icon: Play },
+  { id: "timeline", label: "Timeline Luces", icon: Activity },
+  { id: "lyrics", label: "Letras y Proyecci\xF3n", icon: ScrollText },
+  { id: "stage", label: "Escenario 3D", icon: Box },
+  { id: "rider", label: "Rider T\xE9cnico", icon: FileText },
+  { id: "outs", label: "Salidas MPC", icon: Volume2 }
+];
+const GLOBAL_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Dancing+Script:wght@600&display=swap');
+.alt-display{font-family:'Barlow Condensed','Arial Narrow',Impact,sans-serif;letter-spacing:.06em;text-transform:uppercase;}
+.alt-script{font-family:'Dancing Script','Brush Script MT',cursive;text-transform:none;letter-spacing:0;}
+.alt-body{font-family:'Barlow Condensed',system-ui,-apple-system,'Segoe UI',sans-serif;}
+input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid rgba(230,42,79,.6);outline-offset:1px;}
+@media print{
+  body *{visibility:hidden;}
+  #rider-print,#rider-print *{visibility:visible;}
+  #rider-print{position:absolute;left:0;top:0;width:100%;border:none!important;background:#fff!important;color:#000!important;}
+  #rider-print input,#rider-print textarea{border:none!important;background:transparent!important;color:#000!important;padding:0!important;}
+  .no-print-hide button{display:none!important;}
+}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important;}}
+`;
+function App() {
+  const [loaded, setLoaded] = useState(false);
+  const [dark, setDark] = useState(true);
+  const [tab, setTab] = useState("set");
+  const [songs, setSongs] = useState([]);
+  const [outputs, setOutputs] = useState([]);
+  const [rider, setRider] = useState(null);
+  const [stage, setStage] = useState(null);
+  const [saved, setSaved] = useState(true);
+  const saveTimer = useRef(null);
+  useEffect(() => {
+    (async () => {
+      let data = null;
+      try {
+        const r = await window.storage.get(STORAGE_KEY);
+        if (r && r.value) data = JSON.parse(r.value);
+      } catch {
+      }
+      setDark(data?.dark !== void 0 ? data.dark : true);
+      const migrate = (s) => ({
+        ...mkSong(),
+        ...s,
+        dmx: { ...emptyDmx(), ...s.dmx || {} },
+        lights: { ...emptyLights(), ...s.lights || {} },
+        lyrics: { ...emptyLyrics(), ...s.lyrics || {} },
+        timeline: { ...emptyTimeline(), ...s.timeline || {} }
+      });
+      setSongs((Array.isArray(data?.songs) && data.songs.length ? data.songs : seedSongs()).map(migrate));
+      setOutputs(Array.isArray(data?.outputs) && data.outputs.length === 6 ? data.outputs : seedOutputs());
+      setRider(data?.rider && data.rider.midi ? data.rider : seedRider());
+      setStage(data?.stage && Array.isArray(data.stage.elements) ? data.stage : { elements: seedStageElements(), templates: {} });
+      setLoaded(true);
+    })();
+  }, []);
+  useEffect(() => {
+    if (!loaded) return;
+    setSaved(false);
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      try {
+        await window.storage.set(STORAGE_KEY, JSON.stringify({ dark, songs, outputs, rider, stage }));
+        setSaved(true);
+      } catch (e) {
+        console.error("Error guardando", e);
+      }
+    }, 700);
+    return () => clearTimeout(saveTimer.current);
+  }, [dark, songs, outputs, rider, stage, loaded]);
+  const upSong = useCallback((id, section, patch) => {
+    setSongs((ss) => ss.map((s) => {
+      if (s.id !== id) return s;
+      return section ? { ...s, [section]: { ...s[section], ...patch } } : { ...s, ...patch };
+    }));
+  }, []);
+  const t = dark ? THEMES.dark : THEMES.light;
+  if (!loaded) {
+    return /* @__PURE__ */ React.createElement("div", { className: "min-h-screen flex items-center justify-center", style: { background: THEMES.dark.bg } }, /* @__PURE__ */ React.createElement("style", null, GLOBAL_CSS), /* @__PURE__ */ React.createElement("span", { className: "alt-display text-2xl font-bold", style: { color: THEMES.dark.accent } }, "ALTILLO", /* @__PURE__ */ React.createElement("span", { style: { color: THEMES.dark.text } }, " \xB7 cargando\u2026")));
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: "alt-body min-h-screen", style: { background: t.bg, color: t.text } }, /* @__PURE__ */ React.createElement("style", null, GLOBAL_CSS), /* @__PURE__ */ React.createElement("header", { className: "sticky top-0 z-40 px-4 md:px-6 pt-4 pb-0", style: { background: t.bg, borderBottom: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3 flex-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-baseline gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-3xl md:text-4xl font-bold leading-none", style: { color: t.text } }, "ALTILLO", /* @__PURE__ */ React.createElement("span", { style: { color: t.accent } }, ".")), /* @__PURE__ */ React.createElement("span", { className: "alt-script text-xl md:text-2xl", style: { color: t.accent } }, "live manager")), /* @__PURE__ */ React.createElement("span", { className: "hidden sm:inline text-xs ml-1", style: { color: t.sub } }, "folklore transg\xE9nico \xB7 gesti\xF3n de directo"), /* @__PURE__ */ React.createElement("div", { className: "ml-auto flex items-center gap-3" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs inline-flex items-center gap-1", style: { color: saved ? t.ok : t.sub } }, saved ? /* @__PURE__ */ React.createElement(Check, { size: 13 }) : null, saved ? "Guardado" : "Guardando\u2026"), /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: () => setDark((d) => !d),
+      title: dark ? "Modo claro" : "Modo oscuro",
+      className: "rounded-full p-2 transition-opacity hover:opacity-75",
+      style: { border: `1px solid ${t.border}`, color: t.text, background: t.panel }
+    },
+    dark ? /* @__PURE__ */ React.createElement(Sun, { size: 16 }) : /* @__PURE__ */ React.createElement(Moon, { size: 16 })
+  ))), /* @__PURE__ */ React.createElement("nav", { className: "flex gap-1 overflow-x-auto mt-3 -mb-px" }, TABS.map(({ id, label, icon: Icon }) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: id,
+      onClick: () => setTab(id),
+      className: "alt-display inline-flex items-center gap-1.5 whitespace-nowrap rounded-t px-3 py-2 text-sm font-bold",
+      style: tab === id ? { background: t.panel, color: t.accent, border: `1px solid ${t.border}`, borderBottom: `2px solid ${t.accent}` } : { background: "transparent", color: t.sub, border: "1px solid transparent" }
+    },
+    /* @__PURE__ */ React.createElement(Icon, { size: 14 }),
+    " ",
+    label
+  )))), /* @__PURE__ */ React.createElement("main", { className: "px-4 md:px-6 py-5 max-w-6xl mx-auto" }, tab === "set" && /* @__PURE__ */ React.createElement(SetListModule, { t, songs, setSongs, upSong }), tab === "show" && /* @__PURE__ */ React.createElement(ShowModule, { t, songs, upSong, stage }), tab === "timeline" && /* @__PURE__ */ React.createElement(TimelineModule, { t, songs, upSong, stage }), tab === "lyrics" && /* @__PURE__ */ React.createElement(LyricsModule, { t, songs, upSong }), tab === "stage" && /* @__PURE__ */ React.createElement(StageModule, { t, stage, setStage }), tab === "rider" && /* @__PURE__ */ React.createElement(RiderModule, { t, rider, setRider, outputs, songs }), tab === "outs" && /* @__PURE__ */ React.createElement(OutputsModule, { t, outputs, setOutputs })), /* @__PURE__ */ React.createElement("footer", { className: "px-4 md:px-6 py-4 text-center text-xs", style: { color: t.sub, borderTop: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display" }, "Altillo"), " \xB7 guardado autom\xE1tico en este dispositivo \xB7 ", /* @__PURE__ */ React.createElement("span", { className: "alt-script text-sm", style: { color: t.accent } }, "cualquier cosa combina")));
+}
+export {
+  App as default
+};
+
+const _boot = document.getElementById("boot");
+try {
+  createRoot(document.getElementById("root")).render(React.createElement(App));
+  requestAnimationFrame(() => requestAnimationFrame(() => { _boot.classList.add("hide"); setTimeout(() => _boot.remove(), 500); }));
+} catch (err) {
+  _boot.innerHTML = '<b style="color:#E62A4F">Error al arrancar</b><span style="max-width:420px;text-align:center">' + (err && err.message ? err.message : err) + '</span>';
+  console.error(err);
+}
+  </script>
+</body>
+</html>
