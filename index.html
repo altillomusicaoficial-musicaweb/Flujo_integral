@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Altillo · Live Manager</title>
-  <meta name="description" content="Gestión de directo para Altillo — folklore transgénico. Set list, timeline de luces, visualizador 3D y rider técnico." />
+  <meta name="description" content="Gestión de directo para Altillo — folklore transgénico. Set list, timeline de luces, MIDI, visualizador 3D y rider técnico." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <script src="https://cdn.tailwindcss.com"></script>
@@ -82,7 +82,8 @@ import {
   ZoomIn,
   ZoomOut,
   Upload,
-  Radio
+  Radio,
+  Piano
 } from "lucide-react";
 const STORAGE_KEY = "altillo-live-manager-v1";
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -191,6 +192,78 @@ function lightingAt(tl, sec) {
     }
   }
   return normLightState(cues[cues.length - 1].state);
+}
+const MIDI_TARGETS = {
+  marcos: "Marcos LED",
+  front: "Frontales",
+  back: "Traseros",
+  screen: "Pantalla",
+  blinder: "Cegadora (golpes)",
+  strobe: "Strobe global"
+};
+const seedMidiMap = () => ({
+  channel: 1,
+  ccPan: 1,
+  ccTilt: 2,
+  notes: [
+    { id: uid(), note: 36, target: "marcos", hex: "#E62A4F", mode: "gate" },
+    { id: uid(), note: 38, target: "front", hex: "#FFE2B0", mode: "gate" },
+    { id: uid(), note: 40, target: "back", hex: "#5C8AB8", mode: "gate" },
+    { id: uid(), note: 41, target: "screen", hex: "#22344A", mode: "gate" },
+    { id: uid(), note: 48, target: "blinder", hex: "#FFFFFF", mode: "flash" },
+    { id: uid(), note: 49, target: "strobe", hex: "#FFFFFF", mode: "gate" }
+  ]
+});
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const noteName = (n) => NOTE_NAMES[(n % 12 + 12) % 12] + (Math.floor(n / 12) - 1);
+const deskNote = (d) => {
+  if (!d || d.mode === "none") return null;
+  if (d.mode === "blackout") return 126;
+  if (d.mode === "chase") return 119 + Math.max(1, Math.min(6, Number(d.chase) || 1));
+  const b = Math.max(1, Math.min(15, Number(d.bank) || 1));
+  const s = Math.max(1, Math.min(8, Number(d.scene) || 1));
+  return (b - 1) * 8 + (s - 1);
+};
+function buildMidiLighting(active, aim, now) {
+  const st = defaultLightState();
+  st.marcos.intensity = 6;
+  st.front.intensity = 4;
+  st.back.intensity = 4;
+  st.screen.intensity = 8;
+  st.front.pan = aim.pan;
+  st.front.tilt = aim.tilt;
+  st.back.pan = aim.pan;
+  st.back.tilt = aim.tilt;
+  let strobe = false;
+  Object.values(active).forEach((a) => {
+    const lvl0 = Math.round(a.vel / 127 * 100);
+    const lvl = a.row.mode === "flash" ? Math.round(lvl0 * Math.max(0, 1 - (now - a.tOn) / 450)) : lvl0;
+    if (lvl <= 0) return;
+    const tgt = a.row.target;
+    if (tgt === "strobe") {
+      strobe = true;
+      return;
+    }
+    if (tgt === "blinder") {
+      ["front", "back"].forEach((g) => {
+        if (lvl >= st[g].intensity) {
+          st[g].hex = a.row.hex || "#FFFFFF";
+          st[g].intensity = lvl;
+        }
+      });
+      return;
+    }
+    if (st[tgt] && lvl >= st[tgt].intensity) {
+      st[tgt].hex = a.row.hex || st[tgt].hex;
+      st[tgt].intensity = lvl;
+    }
+  });
+  if (strobe) {
+    st.marcos.effect = "strobe";
+    st.front.effect = "strobe";
+    st.back.effect = "strobe";
+  }
+  return st;
 }
 const fmtTime = (s) => {
   s = Math.max(0, Number(s) || 0);
@@ -1876,7 +1949,18 @@ function TimelineModule({ t, songs, upSong, stage }) {
       cfg: cs.screen,
       onChange: (st) => upCue(cueSel.id, (c) => ({ ...c, state: { ...normLightState(c.state), screen: st } }))
     }
-  )) : secSel ? /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 flex flex-col gap-3", style: { background: t.panel, border: `1px solid ${secSel.color}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-end gap-3" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-lg font-bold", style: { color: secSel.color } }, "SECCI\xD3N"), /* @__PURE__ */ React.createElement(F, { t, label: "Nombre", className: "flex-1 min-w-[140px]" }, /* @__PURE__ */ React.createElement(Inp, { t, value: secSel.name, onChange: (e) => upSec(secSel.id, { name: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Color", className: "w-14" }, /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement("div", { className: "rounded p-3", style: { background: t.panel2, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs font-bold mb-2", style: { color: t.sub } }, "Mesa DMX (Stairville DMX-Master) \xB7 escena que lanza este cue"), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-end gap-2" }, /* @__PURE__ */ React.createElement(F, { t, label: "Acci\xF3n", className: "w-36" }, /* @__PURE__ */ React.createElement(
+    Sel,
+    {
+      t,
+      value: cueSel.desk && cueSel.desk.mode || "none",
+      onChange: (e) => upCue(cueSel.id, (c) => ({ ...c, desk: e.target.value === "none" ? null : { mode: e.target.value, bank: c.desk && c.desk.bank || 1, scene: c.desk && c.desk.scene || 1, chase: c.desk && c.desk.chase || 1 } }))
+    },
+    /* @__PURE__ */ React.createElement("option", { value: "none" }, "\u2014 (sin mesa)"),
+    /* @__PURE__ */ React.createElement("option", { value: "scene" }, "Escena"),
+    /* @__PURE__ */ React.createElement("option", { value: "chase" }, "Chase"),
+    /* @__PURE__ */ React.createElement("option", { value: "blackout" }, "Blackout")
+  )), cueSel.desk && cueSel.desk.mode === "scene" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(F, { t, label: "Banco (1-15)", className: "w-20" }, /* @__PURE__ */ React.createElement(Inp, { t, value: cueSel.desk.bank, inputMode: "numeric", onChange: (e) => upCue(cueSel.id, (c) => ({ ...c, desk: { ...c.desk, bank: Math.max(1, Math.min(15, parseInt(e.target.value, 10) || 1)) } })) })), /* @__PURE__ */ React.createElement(F, { t, label: "Escena (1-8)", className: "w-20" }, /* @__PURE__ */ React.createElement(Inp, { t, value: cueSel.desk.scene, inputMode: "numeric", onChange: (e) => upCue(cueSel.id, (c) => ({ ...c, desk: { ...c.desk, scene: Math.max(1, Math.min(8, parseInt(e.target.value, 10) || 1)) } })) }))), cueSel.desk && cueSel.desk.mode === "chase" && /* @__PURE__ */ React.createElement(F, { t, label: "Chase (1-6)", className: "w-20" }, /* @__PURE__ */ React.createElement(Inp, { t, value: cueSel.desk.chase, inputMode: "numeric", onChange: (e) => upCue(cueSel.id, (c) => ({ ...c, desk: { ...c.desk, chase: Math.max(1, Math.min(6, parseInt(e.target.value, 10) || 1)) } })) })), deskNote(cueSel.desk) !== null && /* @__PURE__ */ React.createElement("span", { className: "alt-display text-sm font-bold pb-2", style: { color: t.accent } }, "\u2192 Nota MIDI ", deskNote(cueSel.desk), " \xB7 ", noteName(deskNote(cueSel.desk)))), /* @__PURE__ */ React.createElement("p", { className: "text-[11px] mt-2", style: { color: t.sub } }, "Programa la escena en la mesa con sus faders (banco + escena) y as\xEDgnala aqu\xED: al exportar el .mid con destino \xABMesa DMX-Master\xBB, este cue env\xEDa su nota y la mesa cambia de escena justo en esa parte del tema."))) : secSel ? /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 flex flex-col gap-3", style: { background: t.panel, border: `1px solid ${secSel.color}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-end gap-3" }, /* @__PURE__ */ React.createElement("span", { className: "alt-display text-lg font-bold", style: { color: secSel.color } }, "SECCI\xD3N"), /* @__PURE__ */ React.createElement(F, { t, label: "Nombre", className: "flex-1 min-w-[140px]" }, /* @__PURE__ */ React.createElement(Inp, { t, value: secSel.name, onChange: (e) => upSec(secSel.id, { name: e.target.value }) })), /* @__PURE__ */ React.createElement(F, { t, label: "Color", className: "w-14" }, /* @__PURE__ */ React.createElement(
     "input",
     {
       type: "color",
@@ -1890,10 +1974,204 @@ function TimelineModule({ t, songs, upSong, stage }) {
     setSelSec(null);
   } }, /* @__PURE__ */ React.createElement(Trash2, { size: 15 })))) : /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-4 text-sm", style: { background: t.panel, border: `1px dashed ${t.border}`, color: t.sub } }, "Selecciona un ", /* @__PURE__ */ React.createElement("strong", { style: { color: t.text } }, "cue"), " (rombo) o una ", /* @__PURE__ */ React.createElement("strong", { style: { color: t.text } }, "secci\xF3n"), " para editarlos. Los cues se interpolan entre s\xED: el color y la intensidad se funden a lo largo del tiempo, y el efecto de los marcos (pulso, chase, strobe) se mantiene hasta el siguiente cue. La regla superior sirve para desplazar el punto de reproducci\xF3n.")), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs mb-2", style: { color: t.sub } }, "Visualizador \xB7 iluminaci\xF3n en el punto de reproducci\xF3n"), /* @__PURE__ */ React.createElement(Stage3D, { t, elements: stage.elements, lightingRef, beams: true, height: 360, screenText: song.lyrics.projection, screenMedia: song.lyrics.media }))));
 }
+function MidiModule({ t, songs, midiMap, setMidiMap, stage }) {
+  const [midiStatus, setMidiStatus] = useState("init");
+  const [lastMsgs, setLastMsgs] = useState([]);
+  const [expId, setExpId] = useState(songs[0] ? songs[0].id : null);
+  const [expMode, setExpMode] = useState("groups");
+  const activeRef = useRef({});
+  const aimRef = useRef({ pan: 0, tilt: 38 });
+  const lightingRef = useRef(defaultLightState());
+  const mapRef = useRef(midiMap);
+  mapRef.current = midiMap;
+  const expSong = songs.find((s) => s.id === expId) || songs[0];
+  const up = (patch) => setMidiMap((m) => ({ ...m, ...patch }));
+  const upNote = (id, patch) => setMidiMap((m) => ({ ...m, notes: m.notes.map((n) => n.id === id ? { ...n, ...patch } : n) }));
+  const pushLog = (s) => setLastMsgs((l) => [s, ...l].slice(0, 6));
+  const noteOn = (num, vel) => {
+    const row = mapRef.current.notes.find((r) => Number(r.note) === num);
+    if (!row) {
+      pushLog(`\u266A ${noteName(num)} (${num}) \u2014 sin asignar`);
+      return;
+    }
+    activeRef.current[num] = { row, vel, tOn: performance.now(), off: false };
+    pushLog(`\u266A ${noteName(num)} vel ${vel} \u2192 ${MIDI_TARGETS[row.target] || row.target}`);
+  };
+  const noteOff = (num) => {
+    const a = activeRef.current[num];
+    if (!a) return;
+    if (a.row.mode === "flash") a.off = true;
+    else delete activeRef.current[num];
+  };
+  useEffect(() => {
+    let raf;
+    const loop = () => {
+      const now = performance.now();
+      Object.keys(activeRef.current).forEach((k) => {
+        const a = activeRef.current[k];
+        if (a.row.mode === "flash" && now - a.tOn > 500) delete activeRef.current[k];
+      });
+      lightingRef.current = buildMidiLighting(activeRef.current, aimRef.current, now);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  useEffect(() => {
+    if (!navigator.requestMIDIAccess) {
+      setMidiStatus("unsupported");
+      return;
+    }
+    let access = null, cancelled = false;
+    const onMsg = (e) => {
+      const st0 = e.data[0], d1 = e.data[1], d2 = e.data[2];
+      const type = st0 & 240, ch = (st0 & 15) + 1;
+      const m = mapRef.current;
+      if (Number(m.channel) && ch !== Number(m.channel)) return;
+      if (type === 144 && d2 > 0) noteOn(d1, d2);
+      else if (type === 128 || type === 144 && d2 === 0) noteOff(d1);
+      else if (type === 176) {
+        if (Number(m.ccPan) === d1) aimRef.current.pan = Math.round(d2 / 127 * 180 - 90);
+        if (Number(m.ccTilt) === d1) aimRef.current.tilt = Math.round(5 + d2 / 127 * 75);
+      }
+    };
+    navigator.requestMIDIAccess({ sysex: false }).then((a) => {
+      if (cancelled) return;
+      access = a;
+      setMidiStatus("listening");
+      const attach = () => a.inputs.forEach((inp) => {
+        inp.onmidimessage = onMsg;
+      });
+      a.onstatechange = attach;
+      attach();
+    }).catch(() => setMidiStatus("denied"));
+    return () => {
+      cancelled = true;
+      if (access) access.inputs.forEach((i) => {
+        i.onmidimessage = null;
+      });
+    };
+  }, []);
+  const exportMidi = () => {
+    if (!expSong) return;
+    const m = mapRef.current;
+    const bpm = parseInt(expSong.bpm, 10) || 120;
+    const PPQ = 480;
+    const tl = { ...emptyTimeline(), ...expSong.timeline || {} };
+    const cues = [...tl.cues || []].sort((a2, b) => a2.time - b.time);
+    const ch = Math.max(0, Math.min(15, (Number(m.channel) || 1) - 1));
+    const tick = (s) => Math.max(0, Math.round(s * (bpm / 60) * PPQ));
+    const evs = [];
+    if (expMode === "desk") {
+      cues.forEach((c) => {
+        const note = deskNote(c.desk);
+        if (note === null) return;
+        evs.push({ t: tick(c.time), on: true, note, vel: 127 });
+        evs.push({ t: tick(c.time + 0.15), on: false, note });
+      });
+    } else {
+      const rowOf = (tgt) => m.notes.find((r) => r.target === tgt);
+      cues.forEach((c, i) => {
+        const st = normLightState(c.state);
+        const endS = (i < cues.length - 1 ? cues[i + 1].time : Math.max(Number(tl.duration) || c.time + 2, c.time + 1)) - 0.03;
+        ["marcos", "front", "back", "screen"].forEach((tgt) => {
+          const row = rowOf(tgt);
+          if (!row) return;
+          const inten = st[tgt].intensity || 0;
+          if (inten < 2) return;
+          const note = Math.max(0, Math.min(127, Number(row.note) || 0));
+          evs.push({ t: tick(c.time), on: true, note, vel: Math.max(1, Math.min(127, Math.round(inten * 1.27))) });
+          evs.push({ t: tick(Math.max(c.time + 0.05, endS)), on: false, note });
+        });
+      });
+    }
+    if (!evs.length) {
+      pushLog(expMode === "desk" ? "Sin notas: asigna escenas de mesa en los cues del Timeline" : "Sin notas: el tema no tiene cues con intensidad");
+      return;
+    }
+    evs.sort((a2, b) => a2.t - b.t || (a2.on === b.on ? 0 : a2.on ? 1 : -1));
+    const vlq = (n) => {
+      const b = [n & 127];
+      while (n >>= 7) b.unshift(n & 127 | 128);
+      return b;
+    };
+    const bytes = [];
+    const usq = Math.round(6e7 / bpm);
+    bytes.push(0, 255, 81, 3, usq >> 16 & 255, usq >> 8 & 255, usq & 255);
+    let last = 0;
+    evs.forEach((ev) => {
+      bytes.push(...vlq(ev.t - last));
+      last = ev.t;
+      bytes.push((ev.on ? 144 : 128) | ch, ev.note, ev.on ? ev.vel : 0);
+    });
+    bytes.push(...vlq(0), 255, 47, 0);
+    const head = [77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, PPQ >> 8 & 255, PPQ & 255];
+    const trkLen = bytes.length;
+    const trk = [77, 84, 114, 107, trkLen >>> 24 & 255, trkLen >> 16 & 255, trkLen >> 8 & 255, trkLen & 255];
+    const u8 = new Uint8Array([...head, ...trk, ...bytes]);
+    const url = URL.createObjectURL(new Blob([u8], { type: "audio/midi" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = (expSong.title || "tema").replace(/[^\w\-áéíóúñÁÉÍÓÚÑ ]+/g, "").trim().replace(/\s+/g, "-") + (expMode === "desk" ? "-mesa-dmx.mid" : "-luces.mid");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2e3);
+    pushLog(`\u2B07 Exportado ${a.download} (${cues.length} cues \u2192 notas)`);
+  };
+  const statusTxt = {
+    init: "Iniciando MIDI\u2026",
+    listening: "Escuchando notas MIDI (Ableton / MPC \u2192 esta app)",
+    unsupported: "Web MIDI no disponible aqu\xED \u2014 funciona en Chrome/Edge en tu enlace publicado",
+    denied: "Permiso MIDI denegado por el navegador"
+  }[midiStatus];
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(SectionHead, { t, title: "MIDI Luces \xB7 flujo Ableton", desc: "Cada luz es una nota del piano roll: velocity = intensidad. Dibuja las notas en Ableton y esta pesta\xF1a previsualiza el rig; o exporta tus cues del Timeline como .mid." }), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3 mb-4 text-sm", style: { background: t.accentDim, border: `1px solid ${t.accent}`, color: t.text } }, /* @__PURE__ */ React.createElement("strong", null, "C\xF3mo funciona el flujo:"), " en Ableton (o la MPC) creas una pista MIDI hacia esta app o hacia tu software de luces (Lightkey, QLC+\u2026) conectado a la interfaz DMX-USB. Cada nota del piano roll dispara una luz \u2014 cegadora a tope en los golpes, chase en los fills \u2014 y la velocity marca la intensidad. Aqu\xED defines el mapa de notas, lo pruebas en el visualizador, y exportas los cues que ya programaste en Timeline Luces como archivo .mid listo para arrastrar al piano roll."), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3 mb-4 flex flex-wrap items-end gap-3", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement(F, { t, label: "Canal MIDI", className: "w-20" }, /* @__PURE__ */ React.createElement(Inp, { t, value: midiMap.channel, inputMode: "numeric", onChange: (e) => up({ channel: Math.max(1, Math.min(16, parseInt(e.target.value, 10) || 1)) }) })), /* @__PURE__ */ React.createElement(F, { t, label: "CC Pan (m\xF3viles)", className: "w-24" }, /* @__PURE__ */ React.createElement(Inp, { t, value: midiMap.ccPan, inputMode: "numeric", onChange: (e) => up({ ccPan: Math.max(0, Math.min(127, parseInt(e.target.value, 10) || 0)) }) })), /* @__PURE__ */ React.createElement(F, { t, label: "CC Tilt (m\xF3viles)", className: "w-24" }, /* @__PURE__ */ React.createElement(Inp, { t, value: midiMap.ccTilt, inputMode: "numeric", onChange: (e) => up({ ccTilt: Math.max(0, Math.min(127, parseInt(e.target.value, 10) || 0)) }) })), /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      className: "inline-flex items-center gap-1.5 text-xs rounded-full px-2.5 py-1 ml-auto",
+      style: { border: `1px solid ${midiStatus === "listening" ? t.ok : t.border}`, color: midiStatus === "listening" ? t.ok : t.sub }
+    },
+    /* @__PURE__ */ React.createElement(Radio, { size: 12 }),
+    " ",
+    statusTxt
+  )), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 lg:grid-cols-2 gap-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-2" }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs", style: { color: t.sub } }, "Mapa de notas \xB7 qu\xE9 dispara cada nota del piano roll"), midiMap.notes.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "rounded-lg p-2.5 flex flex-wrap items-center gap-2", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-1.5" }, /* @__PURE__ */ React.createElement(
+    Inp,
+    {
+      t,
+      value: r.note,
+      inputMode: "numeric",
+      className: "w-14 text-center",
+      onChange: (e) => upNote(r.id, { note: Math.max(0, Math.min(127, parseInt(e.target.value, 10) || 0)) })
+    }
+  ), /* @__PURE__ */ React.createElement("span", { className: "alt-display text-sm font-bold w-9", style: { color: t.accent } }, noteName(Number(r.note) || 0))), /* @__PURE__ */ React.createElement(Sel, { t, value: r.target, onChange: (e) => upNote(r.id, { target: e.target.value }), className: "w-36" }, Object.keys(MIDI_TARGETS).map((k) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, MIDI_TARGETS[k]))), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "color",
+      value: /^#[0-9a-fA-F]{6}$/.test(r.hex || "") ? r.hex : "#FFFFFF",
+      onChange: (e) => upNote(r.id, { hex: e.target.value }),
+      className: "h-8 w-9 rounded cursor-pointer",
+      style: { border: `1px solid ${t.border}`, background: t.panel2 }
+    }
+  ), /* @__PURE__ */ React.createElement(Sel, { t, value: r.mode, onChange: (e) => upNote(r.id, { mode: e.target.value }), className: "w-32" }, /* @__PURE__ */ React.createElement("option", { value: "gate" }, "Mientras suena"), /* @__PURE__ */ React.createElement("option", { value: "flash" }, "Golpe (flash)")), /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      className: "alt-display rounded px-2.5 py-1.5 text-xs font-bold select-none",
+      style: { background: t.accentDim, color: t.accent, border: `1px solid ${t.accent}`, touchAction: "none" },
+      onPointerDown: (e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        noteOn(Number(r.note), 110);
+      },
+      onPointerUp: () => noteOff(Number(r.note)),
+      onPointerCancel: () => noteOff(Number(r.note))
+    },
+    "Probar"
+  ), /* @__PURE__ */ React.createElement(IconBtn, { t, title: "Eliminar nota", onClick: () => setMidiMap((m) => ({ ...m, notes: m.notes.filter((x) => x.id !== r.id) })) }, /* @__PURE__ */ React.createElement(Trash2, { size: 14 })))), /* @__PURE__ */ React.createElement(Btn, { t, onClick: () => setMidiMap((m) => ({ ...m, notes: [...m.notes, { id: uid(), note: 50, target: "marcos", hex: "#E62A4F", mode: "gate" }] })) }, /* @__PURE__ */ React.createElement(Plus, { size: 14 }), " A\xF1adir nota"), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3 mt-2", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs mb-2", style: { color: t.sub } }, "Exportar a Ableton \xB7 piano roll"), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-end gap-2" }, /* @__PURE__ */ React.createElement(F, { t, label: "Tema (cues del Timeline)", className: "flex-1 min-w-[160px]" }, /* @__PURE__ */ React.createElement(Sel, { t, value: expId || "", onChange: (e) => setExpId(e.target.value) }, songs.map((s) => /* @__PURE__ */ React.createElement("option", { key: s.id, value: s.id }, s.title)))), /* @__PURE__ */ React.createElement(F, { t, label: "Destino", className: "w-52" }, /* @__PURE__ */ React.createElement(Sel, { t, value: expMode, onChange: (e) => setExpMode(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "groups" }, "Grupos \xB7 Lightkey / QLC+"), /* @__PURE__ */ React.createElement("option", { value: "desk" }, "Mesa Stairville DMX-Master"))), /* @__PURE__ */ React.createElement(Btn, { t, primary: true, onClick: exportMidi }, /* @__PURE__ */ React.createElement(Save, { size: 14 }), " Descargar .mid")), expMode === "groups" ? /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-2", style: { color: t.sub } }, "Convierte cada cue en notas: una por grupo (marcos, frontales, traseros, pantalla) con velocity = intensidad y duraci\xF3n hasta el siguiente cue, al BPM del tema. Arrastra el archivo a una pista MIDI de Ableton apuntando a Lightkey/QLC+ o al puerto virtual de esta app. Los fundidos se dibujan en Ableton como automatizaci\xF3n.") : /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-2", style: { color: t.sub } }, "Genera una nota por cada cue que tenga asignada una escena de la mesa (se asigna en el panel del cue, en Timeline Luces). Arrastra el .mid a una pista de Ableton con salida MIDI hacia la mesa, y cada parte de la canci\xF3n lanzar\xE1 su cambio de escena, chase o blackout en la Stairville.")), /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3 mt-2", style: { background: t.panel, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs mb-2", style: { color: t.sub } }, "Mesa Stairville DMX-Master \xB7 c\xF3mo se conecta"), /* @__PURE__ */ React.createElement("p", { className: "text-xs", style: { color: t.text } }, "La mesa recibe Note On por su entrada MIDI: las notas 0\u2013119 encienden las escenas de los bancos 1\u201315 \u2014 nota = (banco \u2212 1) \xD7 8 + (escena \u2212 1) \u2014, las notas 120\u2013125 lanzan los chases 1\u20136 y la nota 126 es blackout."), /* @__PURE__ */ React.createElement("p", { className: "text-xs mt-2", style: { color: t.sub } }, "Preparaci\xF3n: 1) programa en la mesa una escena por parte de cada tema, agrupadas por bancos (p. ej. banco 1 = tema 1); 2) ajusta el canal MIDI de la mesa manteniendo [MIDI/REC] tres segundos y eligiendo canal con [BANK UP/DOWN] \u2014 usa el mismo canal que arriba; 3) conecta el MIDI OUT de la MPC o de tu interfaz al MIDI IN de la mesa; 4) asigna en cada cue del Timeline su escena de mesa y exporta el .mid con destino \xABMesa DMX-Master\xBB. As\xED conviven los dos sistemas: la mesa cambia de escena por notas y los marcos ESP32 / Lightkey reciben su propio mapa.")), lastMsgs.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "rounded-lg p-3", style: { background: t.panel2, border: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-[10px] mb-1", style: { color: t.sub } }, "\xDAltima actividad MIDI"), lastMsgs.map((s, i) => /* @__PURE__ */ React.createElement("p", { key: i, className: "text-xs", style: { color: i === 0 ? t.text : t.sub } }, s)))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("p", { className: "alt-display text-xs mb-2", style: { color: t.sub } }, "Visualizador \xB7 mant\xE9n pulsado \xABProbar\xBB o env\xEDa notas desde Ableton"), /* @__PURE__ */ React.createElement(Stage3D, { t, elements: stage.elements, lightingRef, beams: true, height: 420 }))));
+}
 const TABS = [
   { id: "set", label: "Set List", icon: Music },
   { id: "show", label: "Directo", icon: Play },
   { id: "timeline", label: "Timeline Luces", icon: Activity },
+  { id: "midi", label: "MIDI Luces", icon: Piano },
   { id: "lyrics", label: "Letras y Proyecci\xF3n", icon: ScrollText },
   { id: "stage", label: "Escenario 3D", icon: Box },
   { id: "rider", label: "Rider T\xE9cnico", icon: FileText },
@@ -1922,6 +2200,7 @@ function App() {
   const [outputs, setOutputs] = useState([]);
   const [rider, setRider] = useState(null);
   const [stage, setStage] = useState(null);
+  const [midiMap, setMidiMap] = useState(seedMidiMap());
   const [saved, setSaved] = useState(true);
   const saveTimer = useRef(null);
   useEffect(() => {
@@ -1945,6 +2224,7 @@ function App() {
       setOutputs(Array.isArray(data?.outputs) && data.outputs.length === 6 ? data.outputs : seedOutputs());
       setRider(data?.rider && data.rider.midi ? data.rider : seedRider());
       setStage(data?.stage && Array.isArray(data.stage.elements) ? data.stage : { elements: seedStageElements(), templates: {} });
+      setMidiMap(data?.midiMap && Array.isArray(data.midiMap.notes) ? { ...seedMidiMap(), ...data.midiMap } : seedMidiMap());
       setLoaded(true);
     })();
   }, []);
@@ -1954,14 +2234,14 @@ function App() {
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       try {
-        await window.storage.set(STORAGE_KEY, JSON.stringify({ dark, songs, outputs, rider, stage }));
+        await window.storage.set(STORAGE_KEY, JSON.stringify({ dark, songs, outputs, rider, stage, midiMap }));
         setSaved(true);
       } catch (e) {
         console.error("Error guardando", e);
       }
     }, 700);
     return () => clearTimeout(saveTimer.current);
-  }, [dark, songs, outputs, rider, stage, loaded]);
+  }, [dark, songs, outputs, rider, stage, midiMap, loaded]);
   const upSong = useCallback((id, section, patch) => {
     setSongs((ss) => ss.map((s) => {
       if (s.id !== id) return s;
@@ -1992,7 +2272,7 @@ function App() {
     /* @__PURE__ */ React.createElement(Icon, { size: 14 }),
     " ",
     label
-  )))), /* @__PURE__ */ React.createElement("main", { className: "px-4 md:px-6 py-5 max-w-6xl mx-auto" }, tab === "set" && /* @__PURE__ */ React.createElement(SetListModule, { t, songs, setSongs, upSong }), tab === "show" && /* @__PURE__ */ React.createElement(ShowModule, { t, songs, upSong, stage }), tab === "timeline" && /* @__PURE__ */ React.createElement(TimelineModule, { t, songs, upSong, stage }), tab === "lyrics" && /* @__PURE__ */ React.createElement(LyricsModule, { t, songs, upSong }), tab === "stage" && /* @__PURE__ */ React.createElement(StageModule, { t, stage, setStage }), tab === "rider" && /* @__PURE__ */ React.createElement(RiderModule, { t, rider, setRider, outputs, songs }), tab === "outs" && /* @__PURE__ */ React.createElement(OutputsModule, { t, outputs, setOutputs })), /* @__PURE__ */ React.createElement("footer", { className: "px-4 md:px-6 py-4 text-center text-xs", style: { color: t.sub, borderTop: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display" }, "Altillo"), " \xB7 guardado autom\xE1tico en este dispositivo \xB7 ", /* @__PURE__ */ React.createElement("span", { className: "alt-script text-sm", style: { color: t.accent } }, "cualquier cosa combina")));
+  )))), /* @__PURE__ */ React.createElement("main", { className: "px-4 md:px-6 py-5 max-w-6xl mx-auto" }, tab === "set" && /* @__PURE__ */ React.createElement(SetListModule, { t, songs, setSongs, upSong }), tab === "show" && /* @__PURE__ */ React.createElement(ShowModule, { t, songs, upSong, stage }), tab === "timeline" && /* @__PURE__ */ React.createElement(TimelineModule, { t, songs, upSong, stage }), tab === "midi" && /* @__PURE__ */ React.createElement(MidiModule, { t, songs, midiMap, setMidiMap, stage }), tab === "lyrics" && /* @__PURE__ */ React.createElement(LyricsModule, { t, songs, upSong }), tab === "stage" && /* @__PURE__ */ React.createElement(StageModule, { t, stage, setStage }), tab === "rider" && /* @__PURE__ */ React.createElement(RiderModule, { t, rider, setRider, outputs, songs }), tab === "outs" && /* @__PURE__ */ React.createElement(OutputsModule, { t, outputs, setOutputs })), /* @__PURE__ */ React.createElement("footer", { className: "px-4 md:px-6 py-4 text-center text-xs", style: { color: t.sub, borderTop: `1px solid ${t.border}` } }, /* @__PURE__ */ React.createElement("span", { className: "alt-display" }, "Altillo"), " \xB7 guardado autom\xE1tico en este dispositivo \xB7 ", /* @__PURE__ */ React.createElement("span", { className: "alt-script text-sm", style: { color: t.accent } }, "cualquier cosa combina")));
 }
 export {
   App as default
