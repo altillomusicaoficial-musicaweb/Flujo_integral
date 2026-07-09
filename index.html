@@ -2096,6 +2096,9 @@ function MidiModule({ t, songs, midiMap, setMidiMap, stage }) {
       return b;
     };
     const bytes = [];
+    const trackName = ((expMode === "desk" ? "ALTILLO Mesa DMX - " : "ALTILLO Luces - ") + (expSong.title || "")).slice(0, 120);
+    const nameBytes = Array.from(trackName).map((c) => c.charCodeAt(0) & 127);
+    bytes.push(0, 255, 3, ...vlq(nameBytes.length), ...nameBytes);
     const usq = Math.round(6e7 / bpm);
     bytes.push(0, 255, 81, 3, usq >> 16 & 255, usq >> 8 & 255, usq & 255);
     let last = 0;
